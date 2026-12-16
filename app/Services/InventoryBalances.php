@@ -31,6 +31,11 @@ class InventoryBalances
         return $product->quantity - $inStands - $this->inTransitQuantity($product);
     }
 
+    public function centralEmptyQuantity(Product $product): int
+    {
+        return $product->empty_quantity - (int) ProductStandStock::where('product_id', $product->id)->sum('empty_quantity');
+    }
+
     public function inTransitQuantity(Product $product): int
     {
         return (int) AllocationRequestItem::where('product_id', $product->id)

@@ -6,7 +6,17 @@ use Illuminate\Database\Eloquent\Model;
 
 class ProductAllocation extends Model
 {
-    protected $fillable = ['product_id', 'location_id', 'quantity', 'created_by_user_id', 'note'];
+    protected $fillable = ['product_id', 'location_id', 'quantity', 'created_by_user_id', 'note', 'allocation_dispatch_id', 'cancelled_at', 'cancelled_by_user_id', 'cancellation_reason'];
+
+    protected $casts = ['cancelled_at' => 'datetime'];
+
+    public function revisions() { return $this->hasMany(ProductAllocationRevision::class); }
+    public function cancelledBy() { return $this->belongsTo(User::class, 'cancelled_by_user_id'); }
+
+    public function dispatch()
+    {
+        return $this->belongsTo(AllocationDispatch::class, 'allocation_dispatch_id');
+    }
 
     public function product()
     {

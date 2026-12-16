@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Models\DailyStandClosure;
 use App\Models\Location;
 use App\Models\OperationalExpense;
 use App\Models\Product;
@@ -12,8 +13,8 @@ use App\Models\StockDamageEvent;
 use App\Models\SaleOrder;
 use App\Models\User;
 use App\Services\InventoryBalances;
+use App\Services\EmptyCylinderInventory;
 use App\Services\DeliveryGuidePdf;
-use App\Services\SalesMetrics;
 use App\Services\SalesHistoryPdf;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -25,16 +26,23 @@ use Illuminate\Validation\ValidationException;
 
 class SalesController extends Controller
 {
-    public function index(InventoryBalances $balances, SalesMetrics $salesMetrics)
+    public function index(InventoryBalances $balances)
     {
+        $pageChannel = match (request()->route()->getName()) {
+            'sales.unit.index' => 'unit',
+            'sales.wholesale.index' => 'wholesale',
+            default => null,
+        };
         $assignedPoint = auth()->user()->is_super_admin ? null : auth()->user()->salesLocation;
-        $canWholesale = auth()->user()->hasPermission('sales.wholesale.create') && (! $assignedPoint || $assignedPoint->kind === 'vehicle');
-        $canUnit = auth()->user()->hasPermission('sales.unit.create') && (! $assignedPoint || $assignedPoint->kind !== 'vehicle');
+        $canWholesale = $pageChannel !== 'unit' && auth()->user()->hasPermission('sales.wholesale.create');
+        $canUnit = $pageChannel !== 'wholesale' && auth()->user()->hasPermission('sales.unit.create')
+            && ($assignedPoint === null || in_array($assignedPoint->kind, ['physical', 'warehouse'], true));
         $products = Product::orderBy('brand')->orderBy('weight_kg')->get();
         $sellableProducts = $products->filter(fn (Product $product) => $product->isReadyForSale())->values();
-        $customers = Customer::where('is_active', true)->orderBy('name')->get(['id', 'name', 'nuit']);
-        $stands = Location::where('is_sales_point', true)->where('kind', 'physical')->where('is_active', true)->orderBy('name')->get();
+        $customers = Customer::where('is_active', true)->orderBy('name')->get(['id', 'name', 'nuit', 'wholesale_discount']);
+        $stands = Location::where('is_sales_point', true)->whereIn('kind', ['physical', 'warehouse'])->where('is_active', true)->orderBy('kind')->orderBy('name')->get();
         if ($assignedPoint) $stands = $stands->where('id', $assignedPoint->id)->values();
+        $warehouses = Location::where('is_sales_point', true)->where('kind', 'warehouse')->where('is_active', true)->orderBy('name')->get();
         $centralStock = $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralQuantity($product)]);
         $standStock = ProductStandStock::whereIn('location_id', $stands->pluck('id'))
             ->whereIn('product_id', $products->pluck('id'))
@@ -42,12 +50,18 @@ class SalesController extends Controller
             ->groupBy('location_id')
             ->map(fn ($rows) => $rows->mapWithKeys(fn ($row) => [$row->product_id => $row->available_quantity]));
         $orders = $this->groupSalesQuery(auth()->user())
-            ->with(['items.product', 'items.damageEvents', 'customer', 'location', 'createdBy'])
+            ->with(['items.product', 'items.damageEvents', 'dailyClosure', 'customer', 'location', 'createdBy'])
+            ->when($pageChannel, fn ($query) => $query->where('channel', $pageChannel))
             ->latest('id')->paginate(50);
-        $metrics = $salesMetrics->build(auth()->user());
-        $canViewSalesProfit = auth()->user()->canViewSalesProfit();
-
-        return view('sales.index', compact('products', 'sellableProducts', 'customers', 'stands', 'centralStock', 'standStock', 'orders', 'metrics', 'assignedPoint', 'canWholesale', 'canUnit', 'canViewSalesProfit'));
+        $orderDates = $orders->pluck('sold_at')->filter()->map(fn ($date) => $date->toDateString())->unique();
+        $confirmedClosures = DailyStandClosure::whereIn('location_id', $orders->pluck('location_id')->filter()->unique())
+            ->where(function (Builder $query) use ($orderDates) {
+                foreach ($orderDates as $date) $query->orWhereDate('business_date', $date);
+            })
+            ->whereNull('cancelled_at')->get()->mapWithKeys(fn (DailyStandClosure $closure) => [
+                $closure->location_id.'|'.$closure->business_date->toDateString() => $closure,
+            ]);
+        return view('sales.index', compact('products', 'sellableProducts', 'customers', 'stands', 'warehouses', 'centralStock', 'standStock', 'orders', 'confirmedClosures', 'assignedPoint', 'canWholesale', 'canUnit', 'pageChannel'));
     }
 
     public function history(Request $request)
@@ -66,7 +80,7 @@ class SalesController extends Controller
             'expenseSummary' => $this->historyExpenseSummary($period),
             'pointDaily' => $this->historyPointDaily($period['date'], $point?->id),
             'previousSummary' => $this->historyPreviousSummary($period, $point?->id),
-            'points' => Location::where('kind', 'physical')->where('is_sales_point', true)->orderBy('name')->get(),
+            'points' => Location::whereIn('kind', ['physical', 'warehouse'])->where('is_sales_point', true)->orderBy('name')->get(),
             'selectedPoint' => $point,
             'period' => $period,
             'canViewSalesProfit' => $request->user()->canViewSalesProfit(),
@@ -93,7 +107,7 @@ class SalesController extends Controller
 
     private function historyLocation(Request $request): ?Location
     {
-        $data = $request->validate(['location_id' => ['nullable', 'integer', Rule::exists('locations', 'id')->where('kind', 'physical')->where('is_sales_point', true)]]);
+        $data = $request->validate(['location_id' => ['nullable', 'integer', Rule::exists('locations', 'id')->whereIn('kind', ['physical', 'warehouse'])->where('is_sales_point', true)]]);
 
         return isset($data['location_id']) ? Location::findOrFail($data['location_id']) : null;
     }
@@ -182,7 +196,7 @@ class SalesController extends Controller
     {
         $reference = CarbonImmutable::parse($date, config('app.timezone'))->startOfDay();
         $rows = [];
-        $points = Location::where('kind', 'physical')->where('is_sales_point', true)->orderBy('name');
+        $points = Location::whereIn('kind', ['physical', 'warehouse'])->where('is_sales_point', true)->orderBy('name');
         if ($locationId !== null) $points->whereKey($locationId);
         foreach ($points->get() as $point) {
             $rows[$point->id] = [
@@ -256,6 +270,19 @@ class SalesController extends Controller
             $product['stock'] = $stock->available_quantity;
             unset($product);
         }
+        $warehouseId = collect($rows)->first(fn ($row) => $row['location']->kind === 'warehouse')['location']->id ?? null;
+        if ($warehouseId !== null) {
+            $balances = app(InventoryBalances::class);
+            foreach (Product::all() as $productModel) {
+                $product = &$rows[$warehouseId]['products'][$productModel->id];
+                if (! isset($product)) $product = [
+                    'label' => $productModel->label,
+                    'quantity' => 0, 'revenue_cents' => 0, 'margin_cents' => 0, 'stock' => 0,
+                ];
+                $product['stock'] = $balances->centralQuantity($productModel);
+                unset($product);
+            }
+        }
         foreach ($rows as &$row) {
             uasort($row['products'], fn ($a, $b) => strcmp($a['label'], $b['label']));
             $row['products'] = array_values($row['products']);
@@ -311,7 +338,7 @@ class SalesController extends Controller
         return $summary;
     }
 
-    public function wholesale(Request $request, InventoryBalances $balances)
+    public function wholesale(Request $request, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)
     {
         $this->normalizeLegacyItems($request);
         $plate = $request->input('truck_plate');
@@ -326,20 +353,32 @@ class SalesController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
             'truck_plate' => ['required', 'string', 'max:30'],
             'driver_name' => ['required', 'string', 'max:100'],
+            'location_id' => ['nullable', 'integer', Rule::exists('locations', 'id')->where('kind', 'warehouse')->where('is_sales_point', true)->where('is_active', true)],
             'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'id')->where('is_active', true)],
             'note' => ['nullable', 'string', 'max:255'],
             'generate_delivery_guide' => ['sometimes', 'boolean'],
         ]);
         $assignedPoint = $request->user()->is_super_admin ? null : $request->user()->salesLocation;
-        abort_if($assignedPoint && $assignedPoint->kind !== 'vehicle', 403);
-        if ($assignedPoint?->plate && $data['truck_plate'] !== mb_strtoupper($assignedPoint->plate)) {
+        if (! $request->user()->is_super_admin && ! $assignedPoint && empty($data['location_id'])) {
+            throw ValidationException::withMessages(['location_id' => 'Selecione o armazém de origem da venda a grosso.']);
+        }
+        $assignedVehicle = $assignedPoint?->kind === 'vehicle' ? $assignedPoint : null;
+        $originLocationId = $assignedPoint
+            ? ($assignedPoint->kind === 'warehouse' ? $assignedPoint->id : null)
+            : ($data['location_id'] ?? null);
+        if ($assignedVehicle?->plate && $data['truck_plate'] !== mb_strtoupper($assignedVehicle->plate)) {
             throw ValidationException::withMessages(['truck_plate' => 'A matrícula deve ser a do carro atribuído ao utilizador.']);
         }
 
-        $order = DB::transaction(function () use ($data, $request, $balances, $assignedPoint) {
+        $order = DB::transaction(function () use ($data, $request, $balances, $emptyInventory, $assignedVehicle, $originLocationId) {
+            $customer = isset($data['customer_id'])
+                ? Customer::whereKey($data['customer_id'])->where('is_active', true)->lockForUpdate()->firstOrFail()
+                : null;
+            $discountCents = (int) round((float) ($customer?->wholesale_discount ?? 0) * 100);
             $order = SaleOrder::create([
                 'channel' => 'wholesale', 'customer_id' => $data['customer_id'] ?? null,
-                'vehicle_location_id' => $assignedPoint?->id,
+                'location_id' => $originLocationId,
+                'vehicle_location_id' => $assignedVehicle?->id,
                 'truck_plate' => $data['truck_plate'], 'driver_name' => $data['driver_name'],
                 'created_by_user_id' => $request->user()->id, 'note' => $data['note'] ?? null,
                 'sold_at' => now(),
@@ -350,16 +389,24 @@ class SalesController extends Controller
                 if (! $product->isReadyForSale()) {
                     throw ValidationException::withMessages(["items.{$index}.product_id" => "Defina o custo do fornecedor e os preços de revendedor e por unidade de {$product->label} antes da venda."]);
                 }
+                $resellerPriceCents = (int) round((float) $product->reseller_price * 100);
+                if ($discountCents > $resellerPriceCents) {
+                    throw ValidationException::withMessages(["items.{$index}.product_id" => "O desconto de {$customer->name} excede o preço de revendedor de {$product->label}."]);
+                }
                 $available = $balances->centralQuantity($product);
                 if ($available < $item['quantity']) {
                     throw ValidationException::withMessages(["items.{$index}.quantity" => "Estoque central insuficiente para {$product->label}. Disponível: {$available}."]);
                 }
 
                 $product->decrement('quantity', (int) $item['quantity']);
+                $emptyProduct = $emptyInventory->receive($product, (int) $item['quantity']);
                 ProductSale::create([
                     'sale_order_id' => $order->id, 'product_id' => $product->id,
-                    'channel' => 'wholesale', 'vehicle_location_id' => $assignedPoint?->id,
-                    'quantity' => (int) $item['quantity'], 'unit_price' => $product->reseller_price,
+                    'empty_product_id' => $emptyProduct?->id,
+                    'channel' => 'wholesale', 'location_id' => $order->location_id,
+                    'vehicle_location_id' => $assignedVehicle?->id,
+                    'quantity' => (int) $item['quantity'], 'unit_price' => ($resellerPriceCents - $discountCents) / 100,
+                    'unit_discount' => $discountCents / 100,
                     'unit_cost' => $product->purchase_price, 'truck_plate' => $data['truck_plate'],
                     'driver_name' => $data['driver_name'], 'created_by_user_id' => $request->user()->id,
                     'note' => $data['note'] ?? null, 'sold_at' => $order->sold_at,
@@ -376,24 +423,30 @@ class SalesController extends Controller
         return back()->with('success', 'Carregamento registado como venda a grosso.');
     }
 
-    public function unit(Request $request, InventoryBalances $balances)
+    public function unit(Request $request, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)
     {
         $this->normalizeLegacyItems($request);
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1', 'max:20'],
             'items.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
+            'items.*.sale_mode' => ['nullable', Rule::in(['exchange', 'no_exchange'])],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'id')->where('is_active', true)],
             'note' => ['nullable', 'string', 'max:255'],
         ]);
         $assignedPoint = $request->user()->is_super_admin ? null : $request->user()->salesLocation;
-        abort_if($assignedPoint && ($assignedPoint->kind === 'vehicle' || $assignedPoint->id !== (int) $data['location_id']), 403);
+        abort_if($assignedPoint && ($assignedPoint->id !== (int) $data['location_id']
+            || ! in_array($assignedPoint->kind, ['physical', 'warehouse'], true)), 403);
 
-        DB::transaction(function () use ($data, $request, $balances) {
+        DB::transaction(function () use ($data, $request, $balances, $emptyInventory) {
             $stand = Location::whereKey($data['location_id'])->where('is_sales_point', true)
-                ->where('kind', 'physical')->where('is_active', true)->first();
-            if (! $stand) throw ValidationException::withMessages(['location_id' => 'Escolha uma banca ou posto físico.']);
+                ->whereIn('kind', ['physical', 'warehouse'])->where('is_active', true)->lockForUpdate()->first();
+            if (! $stand) throw ValidationException::withMessages(['location_id' => 'Escolha uma banca ou o armazém central.']);
+            $isWarehouse = $stand->kind === 'warehouse';
+            if (! $isWarehouse && DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', now()->toDateString())->whereNull('cancelled_at')->exists()) {
+                throw ValidationException::withMessages(['location_id' => 'Esta banca já tem o fecho diário registado.']);
+            }
             $order = SaleOrder::create([
                 'channel' => 'unit', 'customer_id' => $data['customer_id'] ?? null,
                 'location_id' => $stand->id,
@@ -406,20 +459,29 @@ class SalesController extends Controller
                 if (! $product->isReadyForSale()) {
                     throw ValidationException::withMessages(["items.{$index}.product_id" => "Defina o custo do fornecedor e os preços de revendedor e por unidade de {$product->label} antes da venda."]);
                 }
-                $standBalance = ProductStandStock::where('product_id', $product->id)
+                $standBalance = $isWarehouse ? null : ProductStandStock::where('product_id', $product->id)
                     ->where('location_id', $stand->id)->first();
-                if (! $standBalance || $standBalance->available_quantity < $item['quantity']) {
-                    throw ValidationException::withMessages(["items.{$index}.quantity" => "Estoque insuficiente de {$product->label} na banca escolhida."]);
+                $available = $isWarehouse ? $balances->centralQuantity($product) : ($standBalance?->available_quantity ?? 0);
+                if ($available < $item['quantity']) {
+                    throw ValidationException::withMessages(["items.{$index}.quantity" => "Estoque insuficiente de {$product->label} no local escolhido."]);
                 }
 
-                $standBalance->decrement('quantity', (int) $item['quantity']);
+                $noExchange = ($item['sale_mode'] ?? 'exchange') === 'no_exchange';
+                if ($noExchange && (float) $product->unit_no_exchange_price <= 0) {
+                    throw ValidationException::withMessages(["items.{$index}.sale_mode" => "Defina o preço da venda de botija com gás de {$product->label} antes de vender sem receber uma botija vazia."]);
+                }
+
+                if ($standBalance) $standBalance->decrement('quantity', (int) $item['quantity']);
                 $product->decrement('quantity', (int) $item['quantity']);
+                $emptyProduct = $noExchange ? null : $emptyInventory->receive($product, (int) $item['quantity'], $isWarehouse ? null : $stand->id);
                 ProductSale::create([
                     'sale_order_id' => $order->id, 'product_id' => $product->id,
+                    'empty_product_id' => $emptyProduct?->id,
                     'channel' => 'unit', 'location_id' => $stand->id,
-                    'quantity' => (int) $item['quantity'], 'unit_price' => $product->unit_price,
+                    'quantity' => (int) $item['quantity'], 'unit_price' => $noExchange ? $product->unit_no_exchange_price : $product->unit_price,
                     'unit_cost' => $product->purchase_price, 'created_by_user_id' => $request->user()->id,
-                    'note' => $data['note'] ?? null, 'sold_at' => $order->sold_at,
+                    'note' => $noExchange ? trim('Sem troca · '.($data['note'] ?? ''), ' ·') : ($data['note'] ?? null),
+                    'sold_at' => $order->sold_at,
                 ]);
             }
         });
@@ -427,9 +489,11 @@ class SalesController extends Controller
         return back()->with('success', 'Venda por unidade registada.');
     }
 
-    public function returnDamaged(Request $request, ProductSale $sale, InventoryBalances $balances)
+    public function returnDamaged(Request $request, ProductSale $sale, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)
     {
         $this->authorizeSalePoint($request, $sale->order);
+        abort_if($sale->order->dailyClosure, 409, 'As vendas do fecho diário são corrigidas no próprio fecho.');
+        $this->assertUnitSaleNotClosed($sale->order);
         $reason = $request->input('reason');
         if (is_string($reason)) $request->merge(['reason' => trim($reason)]);
         $data = $request->validate([
@@ -437,16 +501,22 @@ class SalesController extends Controller
             'reason' => ['required', 'string', 'max:500'],
         ]);
 
-        [$exchanged, $refunded, $refundCents] = DB::transaction(function () use ($request, $sale, $balances, $data) {
+        [$exchanged, $refunded, $refundCents] = DB::transaction(function () use ($request, $sale, $balances, $emptyInventory, $data) {
             $order = SaleOrder::whereKey($sale->sale_order_id)->lockForUpdate()->firstOrFail();
             abort_if($order->cancelled_at, 409, 'Esta venda foi cancelada.');
+            $unitLocation = null;
+            if ($order->channel === 'unit') {
+                $unitLocation = Location::whereKey($order->location_id)->lockForUpdate()->firstOrFail();
+                $this->assertUnitSaleNotClosed($order);
+            }
+            $isWarehouseUnit = $unitLocation?->kind === 'warehouse';
             $item = ProductSale::whereKey($sale->id)->lockForUpdate()->firstOrFail();
             if ($data['quantity'] > $item->quantity - $item->refunded_quantity) {
                 throw ValidationException::withMessages(['quantity' => 'A quantidade excede as botijas ainda não reembolsadas deste item.']);
             }
             $product = $balances->lockProduct($item->product_id, true);
             $stand = null;
-            if ($order->channel === 'unit') {
+            if ($order->channel === 'unit' && ! $isWarehouseUnit) {
                 $stand = ProductStandStock::firstOrCreate(
                     ['product_id' => $product->id, 'location_id' => $order->location_id], ['quantity' => 0, 'damaged_quantity' => 0]
                 );
@@ -460,15 +530,17 @@ class SalesController extends Controller
             $refundCents = $refunded * (int) round((float) $item->unit_price * 100);
 
             if ($refunded > 0) {
-                if ($product->quantity > 1000000000 - $refunded || ($stand && $stand->quantity > 1000000000 - $refunded)) {
+                if ($item->empty_product_id) {
+                    $emptyInventory->reverse($item->empty_product_id, $refunded, $order->channel === 'unit' && ! $isWarehouseUnit ? $order->location_id : null);
+                }
+                if ($product->quantity > 1000000000 - $refunded) {
                     throw ValidationException::withMessages(['quantity' => 'O saldo ultrapassaria o limite permitido.']);
                 }
                 $product->increment('quantity', $refunded);
-                if ($stand) $stand->increment('quantity', $refunded);
                 $item->increment('refunded_quantity', $refunded);
             }
-            if ($stand) $stand->increment('damaged_quantity', (int) $data['quantity']);
-            else $product->increment('damaged_quantity', (int) $data['quantity']);
+            if ($stand && $exchanged > 0) $stand->decrement('quantity', $exchanged);
+            $product->increment('damaged_quantity', (int) $data['quantity']);
 
             foreach (['exchange' => $exchanged, 'refund' => $refunded] as $kind => $quantity) {
                 if ($quantity === 0) continue;
@@ -491,25 +563,52 @@ class SalesController extends Controller
         return back()->with('success', $message.'.');
     }
 
-    public function cancel(Request $request, ProductSale $sale, InventoryBalances $balances)
+    public function confirmCancel(Request $request, ProductSale $sale)
+    {
+        $order = $sale->order;
+        $this->authorizeSalePoint($request, $order);
+        $order->load(['items.product', 'items.damageEvents', 'customer', 'location']);
+        $confirmedClosure = $order->dailyClosure ?? ($order->channel === 'unit'
+            ? DailyStandClosure::where('location_id', $order->location_id)
+                ->whereDate('business_date', $order->sold_at->toDateString())
+                ->whereNull('cancelled_at')->first()
+            : null);
+        $canCancel = ! $order->cancelled_at && ! $confirmedClosure
+            && ! $order->items->contains(fn (ProductSale $item) => $item->damageEvents->isNotEmpty());
+
+        return view('sales.cancel', compact('sale', 'order', 'canCancel', 'confirmedClosure'));
+    }
+
+    public function cancel(Request $request, ProductSale $sale, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)
     {
         $this->authorizeSalePoint($request, $sale->order);
+        abort_if($sale->order->dailyClosure, 409, 'Cancele o fecho diário para reverter esta venda.');
+        $this->assertUnitSaleNotClosed($sale->order);
         $reason = $request->input('cancellation_reason');
         if (is_string($reason)) $request->merge(['cancellation_reason' => trim($reason)]);
         $data = $request->validate([
             'cancellation_reason' => ['required', 'string', 'max:500'],
         ]);
 
-        DB::transaction(function () use ($request, $sale, $balances, $data) {
+        DB::transaction(function () use ($request, $sale, $balances, $emptyInventory, $data) {
             $order = SaleOrder::whereKey($sale->sale_order_id)->lockForUpdate()->firstOrFail();
             abort_if($order->cancelled_at, 409, 'Esta venda já foi cancelada.');
+            $unitLocation = null;
+            if ($order->channel === 'unit') {
+                $unitLocation = Location::whereKey($order->location_id)->lockForUpdate()->firstOrFail();
+                $this->assertUnitSaleNotClosed($order);
+            }
+            $isWarehouseUnit = $unitLocation?->kind === 'warehouse';
             abort_if($order->items()->whereHas('damageEvents')->exists(), 409, 'Esta venda já tem trocas ou reembolsos.');
 
             foreach ($order->items()->orderBy('product_id')->get() as $item) {
                 $product = $balances->lockProduct($item->product_id, true);
+                if ($item->empty_product_id) {
+                    $emptyInventory->reverse($item->empty_product_id, $item->quantity, $order->channel === 'unit' && ! $isWarehouseUnit ? $order->location_id : null);
+                }
                 $product->increment('quantity', $item->quantity);
 
-                if ($order->channel === 'unit') {
+                if ($order->channel === 'unit' && ! $isWarehouseUnit) {
                     $standBalance = ProductStandStock::firstOrCreate(
                         ['product_id' => $item->product_id, 'location_id' => $order->location_id],
                         ['quantity' => 0]
@@ -549,6 +648,14 @@ class SalesController extends Controller
         abort_unless($this->groupSalesQuery($request->user())->whereKey($order->id)->exists(), 403);
     }
 
+    private function assertUnitSaleNotClosed(SaleOrder $order): void
+    {
+        if ($order->channel !== 'unit' || $order->location_id === null || $order->location?->kind === 'warehouse') return;
+        abort_if(DailyStandClosure::where('location_id', $order->location_id)
+            ->whereDate('business_date', $order->sold_at->toDateString())->whereNull('cancelled_at')->exists(),
+            409, 'Esta venda já foi confirmada no fecho diário. Cancele o fecho antes de a corrigir.');
+    }
+
     private function groupSalesQuery(User $user): Builder
     {
         $query = SaleOrder::query();
@@ -562,15 +669,26 @@ class SalesController extends Controller
         $groupIds = $user->groups()->pluck('access_groups.id');
         $query->where(function (Builder $query) use ($user, $groupIds) {
             $query->where('created_by_user_id', $user->id);
+            if ($user->salesLocation?->kind === 'physical') {
+                $query->orWhereHas('dailyClosure', fn (Builder $closures) => $closures->where('location_id', $user->salesLocation->id));
+            }
             if ($groupIds->isNotEmpty()) {
                 $query->orWhereHas('createdBy.groups', fn (Builder $groups) => $groups->whereIn('access_groups.id', $groupIds));
             }
         });
 
         if ($point = $user->salesLocation) {
-            $point->kind === 'vehicle'
-                ? $query->where('vehicle_location_id', $point->id)
-                : $query->where('location_id', $point->id);
+            if ($point->kind === 'vehicle') {
+                $query->where('vehicle_location_id', $point->id);
+            } elseif ($point->kind === 'warehouse') {
+                $query->where(fn (Builder $sales) => $sales->where('location_id', $point->id)
+                    ->orWhere(fn (Builder $wholesale) => $wholesale->where('channel', 'wholesale')
+                        ->whereNull('vehicle_location_id')));
+            } else {
+                $query->where(fn (Builder $sales) => $sales->where('location_id', $point->id)
+                    ->orWhere(fn (Builder $wholesale) => $wholesale->where('channel', 'wholesale')
+                        ->where('created_by_user_id', $user->id)));
+            }
         }
 
         return $query;

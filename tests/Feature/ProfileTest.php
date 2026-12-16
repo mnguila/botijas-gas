@@ -53,6 +53,6 @@ class ProfileTest extends TestCase
 
         $this->post('/logout')->assertRedirect('/login');
         $this->post('/login', ['username' => 'maria', 'password' => 'senha-antiga-123'])->assertSessionHasErrors('username');
-        $this->post('/login', ['username' => 'maria', 'password' => 'senha-nova-456'])->assertRedirect('/modules');
+        $this->post('/login', ['username' => 'maria', 'password' => 'senha-nova-456'])->assertRedirect('/dashboard');
     }
 }

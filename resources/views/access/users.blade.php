@@ -23,7 +23,7 @@
 
     <section class="panel">
         <h2>Permissões individuais</h2>
-        <p class="muted">As opções estão organizadas por módulo.</p>
+        <p class="muted">As opções estão organizadas por área.</p>
             @include('access.permission-fields', ['selectedPermissionIds' => old('permissions', [])])
     </section>
 

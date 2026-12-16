@@ -30,6 +30,7 @@ class CustomerController extends Controller
                 'type' => $data['type'],
                 'nuit' => $data['nuit'],
                 'physical_address' => $data['physical_address'],
+                'wholesale_discount' => $data['wholesale_discount'] ?? 0,
                 'is_active' => $request->boolean('is_active'),
             ]);
             $customer->contacts()->createMany($data['contacts']);
@@ -53,6 +54,7 @@ class CustomerController extends Controller
                 'type' => $data['type'],
                 'nuit' => $data['nuit'],
                 'physical_address' => $data['physical_address'],
+                'wholesale_discount' => $data['wholesale_discount'] ?? 0,
                 'is_active' => $request->boolean('is_active'),
             ]);
             $customer->contacts()->delete();
@@ -77,6 +79,7 @@ class CustomerController extends Controller
             'type' => ['required', Rule::in(['person', 'organization'])],
             'nuit' => ['required', 'string', 'max:30', Rule::unique('customers', 'nuit')->ignore($request->route('customer')?->id)],
             'physical_address' => ['required', 'string', 'max:2000'],
+            'wholesale_discount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99', 'decimal:0,2'],
             'is_active' => ['nullable', 'boolean'],
             'contacts' => ['required', 'array', 'min:1', 'max:30'],
             'contacts.*.type' => ['required', Rule::in(['email', 'phone', 'mobile'])],

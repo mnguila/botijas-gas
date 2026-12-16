@@ -65,14 +65,14 @@
 
 <section class="panel">
     <h2>Produtos por posto · {{ $pointDaily['label'] }}</h2>
-    <p class="muted">Botijas e valores mostram vendas menos reembolsos na data de referência. O estoque é o saldo disponível agora, sem as avariadas. Até 5 botijas indica estoque baixo.</p>
+    <p class="muted">Botijas e valores mostram vendas menos reembolsos na data de referência. O estoque é o saldo disponível agora em cada posto, sem as avariadas. O alerta de estoque mínimo das botijas com gás aparece em Produtos e no Dashboard.</p>
     <div class="tablewrap"><table>
         <thead><tr><th>Posto</th><th>Produto</th><th class="num">Botijas líquidas</th><th class="num">Valor líquido</th><th class="num">Estoque disponível</th>@if($canViewSalesProfit)<th class="num">Margem</th>@endif</tr></thead>
         <tbody>@php($hasProducts = false)@foreach($pointDaily['rows'] as $row)@foreach($row['products'] as $product)@php($hasProducts = true)<tr>
             <td>{{ $row['location']->name }}</td><td>{{ $product['label'] }}</td>
             <td class="num">{{ number_format($product['quantity'], 0, ',', '.') }}</td>
             <td class="num">{{ number_format($product['revenue_cents'] / 100, 2, ',', '.') }} MT</td>
-            <td class="num">{{ number_format($product['stock'], 0, ',', '.') }}@if($product['stock'] === 0) <small class="muted">Esgotado</small>@elseif($product['stock'] <= 5) <small class="muted">Estoque baixo</small>@endif</td>
+            <td class="num">{{ number_format($product['stock'], 0, ',', '.') }}</td>
             @if($canViewSalesProfit)<td class="num">{{ number_format($product['margin_cents'] / 100, 2, ',', '.') }} MT</td>@endif
         </tr>@endforeach @endforeach
         @unless($hasProducts)<tr><td colspan="{{ $canViewSalesProfit ? 6 : 5 }}" class="muted">Não há produtos vendidos nem estoque nos postos selecionados.</td></tr>@endunless</tbody>
@@ -91,7 +91,7 @@
             <td><strong>#{{ str_pad((string) $order->items->min('id'), 6, '0', STR_PAD_LEFT) }}</strong><small class="sale-date">{{ $order->sold_at->format('d/m/Y H:i') }}</small></td>
             <td><span class="pill">{{ $order->channel === 'wholesale' ? 'Grosso' : 'Unidade' }}</span></td>
             <td><strong>{{ $order->customer?->name ?? 'Cliente genérico' }}</strong>@if($order->customer?->nuit)<small class="sale-date">NUIT {{ $order->customer->nuit }}</small>@endif</td>
-            <td><div class="sale-lines">@foreach($order->items as $item)<div><strong>{{ $item->product->label }}</strong><small>{{ number_format($item->quantity, 0, ',', '.') }} × {{ number_format($item->unit_price, 2, ',', '.') }} MT</small></div>@endforeach</div></td>
+            <td><div class="sale-lines">@foreach($order->items as $item)<div><strong>{{ $item->product->label }}</strong><small>{{ number_format($item->quantity, 0, ',', '.') }} × {{ number_format($item->unit_price, 2, ',', '.') }} MT</small>@if($item->unit_discount > 0)<small>Desconto: {{ number_format($item->unit_discount, 2, ',', '.') }} MT por botija</small>@endif</div>@endforeach</div></td>
             <td>@if($order->channel === 'wholesale'){{ $order->truck_plate }} · {{ $order->driver_name }}@else{{ $order->location?->name ?? '—' }}@endif</td>
             <td class="num">{{ number_format($orderQuantity, 0, ',', '.') }}</td>
             <td class="num"><strong>{{ number_format($orderTotal, 2, ',', '.') }} MT</strong></td>

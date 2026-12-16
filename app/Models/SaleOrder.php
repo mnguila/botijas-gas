@@ -18,6 +18,11 @@ class SaleOrder extends Model
         return $this->hasMany(ProductSale::class);
     }
 
+    public function dailyClosure()
+    {
+        return $this->hasOne(DailyStandClosure::class);
+    }
+
     public function location()
     {
         return $this->belongsTo(Location::class);

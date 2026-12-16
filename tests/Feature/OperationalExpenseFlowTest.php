@@ -23,24 +23,22 @@ class OperationalExpenseFlowTest extends TestCase
         return $user;
     }
 
-    public function test_expenses_are_inside_the_botijas_module_and_its_access_scope(): void
+    public function test_expenses_are_in_the_single_menu_and_its_access_scope(): void
     {
         $operator = $this->user('Operador', ['expenses.create']);
-        $this->actingAs($operator)->get('/modules')->assertOk()
-            ->assertViewHas('modules', fn ($modules) => $modules->filter(fn ($module) => $module['entry_url'])->pluck('key')->all() === ['botijas']
-                && $modules->first()['entry_url'] === route('expenses.index'));
-        $this->get('/expenses')->assertOk()
-            ->assertSee('MÓDULO ATIVO')
+        $this->actingAs($operator)->get('/dashboard')->assertOk()
             ->assertSee('href="'.route('expenses.index').'"', false)
-            ->assertSee('Vendas de botijas');
+            ->assertDontSee('href="'.route('access.users').'"', false);
+        $this->get('/expenses')->assertOk()
+            ->assertSee('href="'.route('expenses.index').'"', false)
+            ->assertSee('VENDAS DE BOTIJAS');
 
         $manager = $this->user('Gestor', ['access.manage', 'access.grant.botijas']);
         $allowed = app(AccessGrantScope::class)->permissions($manager)->pluck('key')->all();
         $this->assertContains('expenses.create', $allowed);
         $this->assertContains('expenses.approve', $allowed);
         $this->assertContains('expenses.view', $allowed);
-        $this->assertArrayNotHasKey('financeiro', config('modules'));
-        $this->assertArrayNotHasKey('financeiro', config('access.modules'));
+        $this->assertArrayNotHasKey('financeiro', config('access.areas'));
     }
 
     public function test_simple_expense_can_be_approved_and_cancelled_without_cash_or_truck_fields(): void

@@ -6,9 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 
 class ProductStandStock extends Model
 {
-    protected $fillable = ['product_id', 'location_id', 'quantity', 'damaged_quantity'];
+    protected $fillable = ['product_id', 'location_id', 'quantity', 'empty_quantity', 'damaged_quantity', 'debt_quantity'];
 
-    protected $casts = ['quantity' => 'integer', 'damaged_quantity' => 'integer'];
+    protected $casts = ['quantity' => 'integer', 'empty_quantity' => 'integer', 'damaged_quantity' => 'integer', 'debt_quantity' => 'integer'];
 
     public function getAvailableQuantityAttribute(): int
     {
@@ -18,5 +18,10 @@ class ProductStandStock extends Model
     public function product()
     {
         return $this->belongsTo(Product::class)->withTrashed();
+    }
+
+    public function location()
+    {
+        return $this->belongsTo(Location::class);
     }
 }

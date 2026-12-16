@@ -4,38 +4,94 @@
 <div class="dashboard-hero">
     <div>
         <span class="dashboard-eyebrow">Visão geral do negócio</span>
-        <h2>Investimento em produtos</h2>
-        <p>Veja as botijas registadas e o capital investido em cada produto.</p>
+        <h2>{{ $canManageProducts ? 'Investimento em produtos' : 'Visão geral' }}</h2>
+        <p>{{ $canManageProducts ? 'Veja as botijas registadas e o capital investido em cada produto.' : 'Aceda às áreas de trabalho disponíveis para a sua conta.' }}</p>
     </div>
-    <a class="dashboard-action" href="{{ route('products.index') }}">Gerir produtos <span aria-hidden="true">→</span></a>
+    @if($dailySalesRevenueCents !== null)
+        <div class="dashboard-hero-actions">
+            <div class="dashboard-hero-sales">
+                <span>Vendas de hoje{{ $assignedStand ? ' · '.$assignedStand->name : '' }}</span>
+                <strong>{{ number_format($dailySalesRevenueCents / 100, 2, ',', '.') }} MT</strong>
+                <small>{{ number_format($dailySalesQuantity, 0, ',', '.') }} botijas vendidas hoje</small>
+            </div>
+        </div>
+    @endif
 </div>
 
+@if($assignedStand)
+<section class="dashboard-panel dashboard-table-panel" aria-labelledby="assigned-stand-title">
+    <div class="dashboard-panel-heading">
+        <div><span class="dashboard-kicker">Posto atribuído</span><h3 id="assigned-stand-title">Botijas na {{ $assignedStand->name }}</h3></div>
+        <span class="dashboard-hint">Saldo atual da banca</span>
+    </div>
+    <div class="dashboard-metrics dashboard-stand-metrics">
+        <div class="dashboard-metric featured"><span class="metric-label">Disponíveis para venda</span><strong>{{ number_format($assignedStandAvailable, 0, ',', '.') }}</strong><span class="metric-help">Botijas com gás, sem as avariadas</span></div>
+        <div class="dashboard-metric"><span class="metric-label">Botijas vazias</span><strong>{{ number_format($assignedStandEmpty, 0, ',', '.') }}</strong><span class="metric-help">Na banca</span></div>
+        <div class="dashboard-metric"><span class="metric-label">Botijas avariadas</span><strong>{{ number_format($assignedStandDamaged, 0, ',', '.') }}</strong><span class="metric-help">Na banca, indisponíveis para venda</span></div>
+    </div>
+    <div class="tablewrap"><table class="dashboard-table">
+        <thead><tr><th>Produto</th><th class="num">Com gás disponíveis</th><th class="num">Vazias</th><th class="num">Avariadas</th></tr></thead>
+        <tbody>@forelse($assignedStandStocks as $stock)
+            <tr><td><strong>{{ $stock->product?->label ?? 'Produto removido' }}</strong></td><td class="num">{{ number_format(max(0, $stock->available_quantity), 0, ',', '.') }}</td><td class="num">{{ number_format($stock->empty_quantity, 0, ',', '.') }}</td><td class="num">{{ number_format($stock->damaged_quantity, 0, ',', '.') }}</td></tr>
+        @empty<tr><td colspan="4" class="muted">Ainda não há botijas alocadas a esta banca.</td></tr>@endforelse</tbody>
+    </table></div>
+</section>
+@endif
+
+@if($canViewStandOverview)
+<section class="dashboard-panel" aria-labelledby="stand-overview-title">
+    <div class="dashboard-panel-heading">
+        <div><span class="dashboard-kicker">Estoque nas bancas</span><h3 id="stand-overview-title">Botijas alocadas por banca</h3></div>
+        <span class="dashboard-hint">Saldos atuais</span>
+    </div>
+    @if($standOverview->isEmpty())
+        <p class="muted">Ainda não há bancas ativas registadas.</p>
+    @else
+        <div class="dashboard-metrics dashboard-bank-metrics">
+            @foreach($standOverview as $row)
+                <article class="dashboard-metric dashboard-bank-card">
+                    <span class="metric-label">{{ $row['location']->name }}</span>
+                    <strong>{{ number_format($row['total'], 0, ',', '.') }} <small>botijas</small></strong>
+                    <span class="metric-help">{{ number_format($row['available'], 0, ',', '.') }} disponíveis · {{ number_format($row['empty'], 0, ',', '.') }} vazias · {{ number_format($row['damaged'], 0, ',', '.') }} avariadas</span>
+                    @if($row['stocks']->isNotEmpty())
+                        <ul class="dashboard-bank-products">
+                            @foreach($row['stocks'] as $stock)
+                                <li><span>{{ $stock->product?->label ?? 'Produto removido' }}</span><b>{{ number_format($stock->quantity + $stock->empty_quantity, 0, ',', '.') }}</b></li>
+                            @endforeach
+                        </ul>
+                    @else
+                        <p class="metric-help">Sem botijas na banca.</p>
+                    @endif
+                </article>
+            @endforeach
+        </div>
+    @endif
+</section>
+@endif
+
+@if($canManageProducts)
 <div class="dashboard-metrics">
     <div class="dashboard-metric featured">
-        <span class="metric-label">Investimento total</span>
-        <strong>{{ number_format($totalInvestmentCents / 100, 2, ',', '.') }} <small>MT</small></strong>
-        <span class="metric-help">Inclui o investimento nas botijas avariadas</span>
+        <span class="metric-label">Botijas no armazém central</span>
+        <strong>{{ number_format($warehouseTotal, 0, ',', '.') }}</strong>
+        <span class="metric-help">{{ number_format($warehouseFull, 0, ',', '.') }} com gás (inclui avariadas) + {{ number_format($warehouseEmpty, 0, ',', '.') }} vazias</span>
     </div>
     <div class="dashboard-metric">
         <span class="metric-label">Botijas disponíveis</span>
         <strong>{{ number_format($totalUnits, 0, ',', '.') }}</strong>
-        <span class="metric-help">Sem as avariadas</span>
+        <span class="metric-help">Sem as avariadas e as que estão em trânsito</span>
     </div>
     <div class="dashboard-metric">
-        <span class="metric-label">Tipos de produto</span>
-        <strong>{{ number_format($productCount, 0, ',', '.') }}</strong>
-        <span class="metric-help">Produtos ativos no cadastro</span>
-    </div>
-    <div class="dashboard-metric">
-        <span class="metric-label">Produtos com estoque</span>
-        <strong>{{ number_format($productsWithStock, 0, ',', '.') }} <small>/ {{ number_format($productCount, 0, ',', '.') }}</small></strong>
-        <span class="metric-help">Com unidades disponíveis</span>
+        <span class="metric-label">Botijas vazias</span>
+        <strong>{{ number_format($warehouseEmpty, 0, ',', '.') }}</strong>
+        <span class="metric-help">No armazém central</span>
     </div>
     <div class="dashboard-metric">
         <span class="metric-label">Botijas avariadas</span>
         <strong>{{ number_format($damagedUnits, 0, ',', '.') }}</strong>
         <span class="metric-help">{{ number_format($damagedInvestmentCents / 100, 2, ',', '.') }} MT de investimento indisponível</span>
     </div>
+
 </div>
 
 @if($unpricedCount > 0)
@@ -45,25 +101,19 @@
     </div>
 @endif
 
-@if($canViewSalesProfit)
-<section class="dashboard-profit-section" aria-labelledby="dashboard-profit-title">
-    <h2 id="dashboard-profit-title">Lucro potencial do estoque</h2>
-    <div class="dashboard-profit-grid">
-        <div class="dashboard-profit-card">
-            <span>Ao preço de revendedor</span>
-            <strong>{{ number_format($resellerProfitCents / 100, 2, ',', '.') }} <small>MT</small></strong>
-            <p>Margem potencial das botijas disponíveis com preços completos.</p>
-        </div>
-        <div class="dashboard-profit-card dashboard-profit-card-unit">
-            <span>Ao preço por unidade</span>
-            <strong>{{ number_format($unitProfitCents / 100, 2, ',', '.') }} <small>MT</small></strong>
-            <p>Margem potencial das mesmas {{ number_format($projectedUnits, 0, ',', '.') }} botijas.</p>
-        </div>
+@if($lowStockRows->isNotEmpty())
+    <div class="dashboard-warning" role="alert">
+        <strong>Estoque baixo em {{ $lowStockRows->count() }} {{ $lowStockRows->count() === 1 ? 'produto' : 'produtos' }}.</strong>
+        <span>@foreach($lowStockRows as $row){{ $row['product']->label }}: {{ number_format($row['available_quantity'], 0, ',', '.') }} disponíveis (mínimo {{ number_format($row['product']->minimum_stock, 0, ',', '.') }}){{ $loop->last ? '.' : '; ' }}@endforeach</span>
+        <a href="{{ route('products.index') }}">Ver produtos</a>
     </div>
-</section>
 @endif
 
-<div class="dashboard-grid">
+@endif
+
+@if($canManageProducts || $canViewSalesHistory)
+<div class="dashboard-grid {{ $canManageProducts ? '' : 'dashboard-grid-single' }}">
+    @if($canManageProducts)
     <section class="dashboard-panel">
         <div class="dashboard-panel-heading">
             <div><span class="dashboard-kicker">Destaques</span><h3>Maiores investimentos</h3></div>
@@ -80,6 +130,7 @@
             <div class="dashboard-empty">Ainda não há produtos com quantidade e custo do fornecedor registados.</div>
         @endforelse
     </section>
+    @endif
 
     <section class="dashboard-panel dashboard-purchased" aria-labelledby="top-purchased-title">
         <div class="dashboard-panel-heading"><div><span class="dashboard-kicker">Procura dos clientes</span><h3 id="top-purchased-title">Botijas mais compradas</h3></div></div>
@@ -112,52 +163,9 @@
         @endif
     </section>
 </div>
-
-@if($salesMetrics)
-<section class="dashboard-panel dashboard-sales-panel">
-    <div class="dashboard-panel-heading"><div><span class="dashboard-kicker">Vendas</span><h3>Grosso e unidade</h3></div>@if(auth()->user()->canRegisterSales())<a class="small-link" href="{{ route('sales.index') }}">Registar venda →</a>@endif</div>
-    <div class="tablewrap"><table class="dashboard-table">
-        <thead><tr>
-            <th>Tipo</th><th class="num">Botijas vendidas</th><th class="num">Total de vendas</th>
-            @if($canViewSalesProfit)
-                <th class="num">Margem</th>
-            @endif
-            <th class="num">Vendas de hoje</th>
-            @if($canViewSalesProfit)
-                <th class="num">Margem de hoje</th>
-            @endif
-        </tr></thead>
-        <tbody>@foreach(['wholesale' => 'A grosso · camiões', 'unit' => 'Por unidade · bancas'] as $channel => $label)<tr>
-            <td><strong>{{ $label }}</strong></td>
-            <td class="num">{{ number_format($salesMetrics[$channel]['quantity'], 0, ',', '.') }}</td>
-            <td class="num investment-value">{{ number_format($salesMetrics[$channel]['revenue_cents'] / 100, 2, ',', '.') }} MT</td>
-            @if($canViewSalesProfit)
-                <td class="num">{{ number_format($salesMetrics[$channel]['margin_cents'] / 100, 2, ',', '.') }} MT</td>
-            @endif
-            <td class="num">{{ number_format($salesMetrics[$channel]['today_revenue_cents'] / 100, 2, ',', '.') }} MT</td>
-            @if($canViewSalesProfit)
-                <td class="num">{{ number_format($salesMetrics[$channel]['today_margin_cents'] / 100, 2, ',', '.') }} MT</td>
-            @endif
-        </tr>@endforeach</tbody>
-        <tfoot><tr>
-            <th>Total</th>
-            <th class="num">{{ number_format($salesMetrics['wholesale']['quantity'] + $salesMetrics['unit']['quantity'], 0, ',', '.') }}</th>
-            <th class="num">{{ number_format(($salesMetrics['wholesale']['revenue_cents'] + $salesMetrics['unit']['revenue_cents']) / 100, 2, ',', '.') }} MT</th>
-            @if($canViewSalesProfit)
-                <th class="num">{{ number_format(($salesMetrics['wholesale']['margin_cents'] + $salesMetrics['unit']['margin_cents']) / 100, 2, ',', '.') }} MT</th>
-            @endif
-            <th class="num">{{ number_format(($salesMetrics['wholesale']['today_revenue_cents'] + $salesMetrics['unit']['today_revenue_cents']) / 100, 2, ',', '.') }} MT</th>
-            @if($canViewSalesProfit)
-                <th class="num">{{ number_format(($salesMetrics['wholesale']['today_margin_cents'] + $salesMetrics['unit']['today_margin_cents']) / 100, 2, ',', '.') }} MT</th>
-            @endif
-        </tr></tfoot>
-    </table></div>
-    @if($canViewSalesProfit)
-        <p class="muted">A margem usa o preço de venda e o custo do fornecedor guardados no momento de cada venda.</p>
-    @endif
-</section>
 @endif
 
+@if($canManageProducts)
 <section class="dashboard-panel dashboard-table-panel">
     <div class="dashboard-panel-heading"><div><span class="dashboard-kicker">Detalhamento</span><h3>Investimento por produto</h3></div><span class="dashboard-hint">{{ number_format($productCount, 0, ',', '.') }} produtos ativos</span></div>
     <div class="tablewrap"><table class="dashboard-table">
@@ -165,8 +173,8 @@
         <tbody>@forelse($rows as $row)
             @php($product = $row['product'])
             <tr>
-                <td><strong>{{ $product->label }}</strong>@if($product->quantity > 0 && (float) $product->purchase_price <= 0) <span class="cost-warning">Sem custo</span>@endif</td>
-                <td class="num">{{ number_format($row['available_quantity'], 0, ',', '.') }}@if($row['damaged_quantity'] > 0)<small>{{ number_format($row['damaged_quantity'], 0, ',', '.') }} avariadas à parte</small>@endif</td>
+                <td><strong>{{ $product->label }}</strong>@if($product->quantity > 0 && (float) $product->purchase_price <= 0) <span class="cost-warning">Sem custo</span>@endif @if($row['low_stock'])<span class="cost-warning">Estoque baixo</span>@endif</td>
+                <td class="num">{{ number_format($row['available_quantity'], 0, ',', '.') }}@if($row['damaged_quantity'] > 0)<small>{{ number_format($row['damaged_quantity'], 0, ',', '.') }} avariadas à parte</small>@endif @if($product->minimum_stock !== null)<small>Mínimo: {{ number_format($product->minimum_stock, 0, ',', '.') }}</small>@endif</td>
                 <td class="num">{{ number_format($product->purchase_price, 2, ',', '.') }} MT</td>
                 <td class="num investment-value">{{ number_format($row['investment_cents'] / 100, 2, ',', '.') }} MT</td>
                 @if($canViewSalesProfit)
@@ -179,4 +187,5 @@
         <tfoot><tr><th>Total</th><th class="num">{{ number_format($totalUnits, 0, ',', '.') }}</th><th></th><th class="num">{{ number_format($totalInvestmentCents / 100, 2, ',', '.') }} MT</th>@if($canViewSalesProfit)<th class="num">{{ number_format($resellerProfitCents / 100, 2, ',', '.') }} MT</th><th class="num">{{ number_format($unitProfitCents / 100, 2, ',', '.') }} MT</th>@endif<th class="num">{{ $totalInvestmentCents > 0 ? '100,0' : '0,0' }}%</th></tr></tfoot>
     </table></div>
 </section>
+@endif
 @endsection

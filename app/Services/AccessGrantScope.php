@@ -9,13 +9,13 @@ use Illuminate\Support\Collection;
 
 class AccessGrantScope
 {
-    private array $moduleCache = [];
+    private array $areaCache = [];
     private array $permissionCache = [];
 
-    public function modules(User $actor): Collection
+    public function areas(User $actor): Collection
     {
-        return $this->moduleCache[$actor->id] ??= collect(config('access.modules'))
-            ->filter(fn (array $module) => $actor->is_super_admin || $actor->hasPermission($module['grant']));
+        return $this->areaCache[$actor->id] ??= collect(config('access.areas'))
+            ->filter(fn (array $area) => $actor->is_super_admin || $actor->hasPermission($area['grant']));
     }
 
     public function permissions(User $actor, bool $forGroup = false): Collection
@@ -23,9 +23,9 @@ class AccessGrantScope
         $cacheKey = $actor->id.':'.(int) $forGroup;
         if (isset($this->permissionCache[$cacheKey])) return $this->permissionCache[$cacheKey];
 
-        $keys = $this->modules($actor)->flatMap(fn (array $module) => $module['permissions']);
+        $keys = $this->areas($actor)->flatMap(fn (array $area) => collect($area['sections'])->flatten());
         if ($actor->is_super_admin) {
-            $keys = $keys->concat(collect(config('access.modules'))->pluck('grant'));
+            $keys = $keys->concat(collect(config('access.areas'))->pluck('grant'));
         }
         if ($forGroup) {
             $keys = $keys->reject(fn (string $key) => $key === 'sales.profit.view');

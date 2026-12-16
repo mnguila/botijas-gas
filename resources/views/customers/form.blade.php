@@ -9,8 +9,10 @@
         <option value="organization" @selected(old('type', $customer?->type) === 'organization')>Organização</option>
     </select></label>
     <label>NUIT<input name="nuit" maxlength="30" value="{{ old('nuit', $customer?->nuit) }}" required></label>
+    <label>Desconto a grosso por botija (MT)<input type="number" name="wholesale_discount" min="0" max="9999999999.99" step="0.01" value="{{ old('wholesale_discount', $customer?->wholesale_discount ?? 0) }}" required></label>
     <label class="field-wide">Endereço físico<textarea name="physical_address" maxlength="2000" rows="3" required placeholder="Rua, número, bairro, cidade...">{{ old('physical_address', $customer?->physical_address) }}</textarea></label>
 </div>
+<p class="muted">Este valor é descontado de cada botija nas vendas a grosso. Use 0 para clientes sem desconto; as vendas por unidade não recebem este desconto.</p>
 <fieldset class="customer-contacts">
     <legend>Contactos</legend>
     <p class="muted">Pode adicionar vários emails, telefones ou telemóveis.</p>

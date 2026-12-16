@@ -6,9 +6,9 @@ class Product extends Model
 {
     use SoftDeletes;
 
-    protected $fillable = ['brand', 'weight_kg', 'description', 'quantity', 'damaged_quantity', 'purchase_price', 'reseller_price', 'unit_price'];
+    protected $fillable = ['brand', 'weight_kg', 'description', 'quantity', 'empty_quantity', 'damaged_quantity', 'minimum_stock', 'purchase_price', 'reseller_price', 'unit_price', 'unit_no_exchange_price'];
 
-    protected $casts = ['quantity' => 'integer', 'damaged_quantity' => 'integer'];
+    protected $casts = ['quantity' => 'integer', 'empty_quantity' => 'integer', 'damaged_quantity' => 'integer', 'minimum_stock' => 'integer'];
 
     public function stockEntries()
     {

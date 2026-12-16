@@ -24,7 +24,7 @@ class AuthController extends Controller
         }
         $request->session()->regenerate();
         $request->session()->forget('url.intended');
-        return redirect()->route('modules.index');
+        return redirect()->route('dashboard.index');
     }
 
     public function logout(Request $request)

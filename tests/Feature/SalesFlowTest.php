@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Location;
 use App\Models\OperationalExpense;
 use App\Models\Customer;
+use App\Models\DailyStandClosure;
 use App\Models\Product;
 use App\Models\ProductAllocation;
 use App\Models\ProductSale;
@@ -30,6 +31,86 @@ class SalesFlowTest extends TestCase
         return $user;
     }
 
+    public function test_sale_menus_open_separate_pages_for_each_permission(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $this->actingAs($this->owner());
+
+        $this->get(route('sales.unit.index'))->assertOk()
+            ->assertSee('data-sale-confirm="Venda por unidade"', false)
+            ->assertDontSee('data-sale-confirm="Venda a grosso"', false)
+            ->assertSee('<thead><tr><th>Data</th><th>Produtos</th><th class="num">Botijas</th><th class="num">Total</th></tr></thead>', false)
+            ->assertSee('Histórico de vendas por unidade');
+        $this->get(route('sales.wholesale.index'))->assertOk()
+            ->assertSee('data-sale-confirm="Venda a grosso"', false)
+            ->assertDontSee('data-sale-confirm="Venda por unidade"', false)
+            ->assertSee('Histórico de vendas a grosso');
+
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $seller = User::create(['name' => 'Vendedor', 'username' => 'vendedor', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $stand->id]);
+        $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
+        $this->actingAs($seller);
+
+        $this->get(route('sales.unit.index'))->assertOk()
+            ->assertSee('href="'.route('sales.unit.index').'"', false)
+            ->assertDontSee('href="'.route('sales.wholesale.index').'"', false);
+        $this->get(route('sales.wholesale.index'))->assertForbidden();
+    }
+
+    public function test_seller_without_assigned_point_selects_origin_for_unit_and_wholesale_sales(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $warehouse = Location::where('kind', 'warehouse')->firstOrFail();
+        $owner = $this->owner();
+        $this->actingAs($owner)->post('/allocations', [
+            'product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 3,
+        ])->assertSessionHas('success');
+
+        $seller = User::create(['name' => 'Vendedor sem posto', 'username' => 'sem_posto',
+            'password' => 'password12345', 'is_active' => true]);
+        $seller->directPermissions()->attach(Permission::whereIn('key', [
+            'sales.unit.create', 'sales.wholesale.create',
+        ])->pluck('id'));
+        $this->actingAs($seller);
+
+        $this->get(route('sales.unit.index'))->assertOk()->assertSee('Banca Centro')->assertSee($warehouse->name);
+        $this->get(route('sales.wholesale.index'))->assertOk()->assertSee('Armazém de origem');
+        $this->post(route('sales.unit'), [
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertSessionHasErrors('location_id');
+        $this->post(route('sales.wholesale'), [
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'Motorista',
+        ])->assertSessionHasErrors('location_id');
+        $this->post(route('sales.wholesale'), [
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'location_id' => $stand->id,
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'Motorista',
+        ])->assertSessionHasErrors('location_id');
+
+        $this->post(route('sales.unit'), [
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'location_id' => $stand->id,
+        ])->assertSessionHas('success');
+        $this->post(route('sales.wholesale'), [
+            'items' => [['product_id' => $product->id, 'quantity' => 2]],
+            'location_id' => $warehouse->id,
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'Motorista',
+        ])->assertSessionHas('success');
+
+        $this->assertDatabaseHas('sale_orders', [
+            'channel' => 'unit', 'location_id' => $stand->id, 'created_by_user_id' => $seller->id,
+        ]);
+        $this->assertDatabaseHas('sale_orders', [
+            'channel' => 'wholesale', 'location_id' => $warehouse->id, 'created_by_user_id' => $seller->id,
+        ]);
+        $this->assertSame(2, ProductSale::count());
+        $this->assertSame(2, ProductStandStock::where('location_id', $stand->id)->firstOrFail()->quantity);
+    }
+
     public function test_sales_permissions_limit_each_form_route_and_existing_sale_actions(): void
     {
         $this->artisan('db:seed')->assertSuccessful();
@@ -40,12 +121,12 @@ class SalesFlowTest extends TestCase
         $this->actingAs($this->owner());
         $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 3])->assertSessionHas('success');
 
-        $seller = User::create(['name' => 'Vendedor', 'username' => 'vendedor', 'password' => 'password12345', 'is_active' => true]);
-        $seller->directPermissions()->attach($unitPermission);
+        $seller = User::create(['name' => 'Vendedor', 'username' => 'vendedor', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $stand->id]);
+        $seller->directPermissions()->attach([$unitPermission->id, Permission::where('key', 'sales.closings.manage')->firstOrFail()->id]);
         $this->actingAs($seller);
-        $this->get('/modules')->assertSee('href="'.route('sales.index').'"', false);
+        $this->get('/dashboard')->assertSee('href="'.route('sales.unit.index').'"', false);
         $this->get('/sales')->assertOk()
-            ->assertSee('data-sale-confirm="Venda por unidade"', false)
+            ->assertSee('Abrir fecho diário das bancas')
             ->assertDontSee('data-sale-confirm="Venda a grosso"', false)
             ->assertDontSee('Estoque central · grosso');
         $this->post('/sales/wholesale', ['product_id' => $product->id, 'quantity' => 1, 'truck_plate' => 'AAA-111', 'driver_name' => 'João'])->assertForbidden();
@@ -60,13 +141,119 @@ class SalesFlowTest extends TestCase
         $this->post('/sales/unit', ['product_id' => $product->id, 'quantity' => 1, 'location_id' => $stand->id])->assertForbidden();
         $this->post('/sales/wholesale', ['product_id' => $product->id, 'quantity' => 1, 'truck_plate' => 'AAA-111', 'driver_name' => 'João'])->assertSessionHas('success');
         $wholesaleSale = ProductSale::latest('id')->firstOrFail();
+        $this->get("/sales/{$unitSale->id}/cancel")->assertForbidden();
         $this->post("/sales/{$unitSale->id}/cancel", ['cancellation_reason' => 'Teste'])->assertForbidden();
         $this->post("/sales/{$unitSale->id}/return", ['quantity' => 1, 'reason' => 'Avaria'])->assertForbidden();
         $this->get("/sales/{$wholesaleSale->id}/delivery-guide")->assertOk();
 
         $seller->directPermissions()->sync([$unitPermission->id]);
         $this->get("/sales/{$wholesaleSale->id}/delivery-guide")->assertForbidden();
+        $this->get("/sales/{$wholesaleSale->id}/cancel")->assertForbidden();
         $this->post("/sales/{$wholesaleSale->id}/cancel", ['cancellation_reason' => 'Teste'])->assertForbidden();
+    }
+
+    public function test_user_assigned_to_a_stand_can_register_wholesale_sale_when_permitted(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $seller = User::create(['name' => 'Vendedor Centro', 'username' => 'centro',
+            'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $stand->id]);
+        $seller->directPermissions()->attach(Permission::where('key', 'sales.wholesale.create')->firstOrFail());
+
+        $this->actingAs($seller)->get(route('sales.wholesale.index'))->assertOk()
+            ->assertSee('data-sale-confirm="Venda a grosso"', false);
+        $this->post(route('sales.wholesale'), [
+            'items' => [['product_id' => $product->id, 'quantity' => 2]],
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João Silva',
+        ])->assertSessionHas('success');
+
+        $sale = ProductSale::firstOrFail();
+        $this->assertNull($sale->vehicle_location_id);
+        $this->assertNull($sale->order->vehicle_location_id);
+        $this->assertSame(8, $product->fresh()->quantity);
+        $this->get(route('sales.wholesale.index'))->assertOk()->assertSee('ABC-123-MP');
+        $this->get(route('sales.delivery-guide', $sale))->assertOk();
+        $this->assertSame(28000, app(SalesMetrics::class)->build($seller)['wholesale']['revenue_cents']);
+        $this->get('/dashboard')->assertViewHas('dailySalesRevenueCents', 28000);
+    }
+
+    public function test_seller_dashboard_shows_only_assigned_point_sales_without_product_investment(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $ownPoint = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $otherPoint = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        foreach ([$ownPoint, $otherPoint] as $point) {
+            $order = SaleOrder::create(['channel' => 'unit', 'location_id' => $point->id, 'sold_at' => now()]);
+            ProductSale::create([
+                'sale_order_id' => $order->id, 'product_id' => $product->id, 'channel' => 'unit',
+                'location_id' => $point->id, 'quantity' => $point->id === $ownPoint->id ? 2 : 5,
+                'unit_price' => 160, 'unit_cost' => 100, 'sold_at' => now(),
+            ]);
+        }
+        $previousOrder = SaleOrder::create(['channel' => 'unit', 'location_id' => $ownPoint->id, 'sold_at' => now()->subDay()]);
+        ProductSale::create([
+            'sale_order_id' => $previousOrder->id, 'product_id' => $product->id, 'channel' => 'unit',
+            'location_id' => $ownPoint->id, 'quantity' => 1, 'unit_price' => 160,
+            'unit_cost' => 100, 'sold_at' => now()->subDay(),
+        ]);
+        $seller = User::create(['name' => 'Vendedor Centro', 'username' => 'centro', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $ownPoint->id]);
+        $seller->directPermissions()->attach(Permission::whereIn('key', ['sales.unit.create', 'sales.profit.view'])->pluck('id'));
+        ProductStandStock::create(['product_id' => $product->id, 'location_id' => $ownPoint->id,
+            'quantity' => 5, 'empty_quantity' => 2, 'damaged_quantity' => 1]);
+        ProductStandStock::create(['product_id' => $product->id, 'location_id' => $otherPoint->id,
+            'quantity' => 9, 'empty_quantity' => 7]);
+
+        $this->actingAs($seller)->get('/dashboard')->assertOk()
+            ->assertViewHas('visibleSalesChannels', ['unit'])
+            ->assertViewHas('salesMetrics', fn ($metrics) => $metrics['unit']['quantity'] === 3 && $metrics['unit']['revenue_cents'] === 48000)
+            ->assertViewHas('dailySalesRevenueCents', 32000)
+            ->assertViewHas('dailySalesQuantity', 2)
+            ->assertSee('Vendas de hoje · Banca Centro')
+            ->assertDontSee('Vendas por tipo')
+            ->assertViewHas('assignedStandAvailable', 4)
+            ->assertViewHas('assignedStandEmpty', 2)
+            ->assertViewHas('assignedStandDamaged', 1)
+            ->assertSee('Botijas na Banca Centro')
+            ->assertDontSee('Botijas na Banca Norte')
+            ->assertSee('Banca Centro')->assertSee('320,00 MT')->assertDontSee('480,00 MT')
+            ->assertDontSee('800,00 MT')->assertDontSee('Investimento total')
+            ->assertDontSee('Custo fornecedor')->assertDontSee('Lucro potencial do estoque');
+    }
+
+    public function test_dashboard_without_assigned_point_shows_current_stock_for_each_stand(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 20,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $first = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $second = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        ProductStandStock::create(['product_id' => $product->id, 'location_id' => $first->id,
+            'quantity' => 5, 'empty_quantity' => 2, 'damaged_quantity' => 1]);
+        ProductStandStock::create(['product_id' => $product->id, 'location_id' => $second->id,
+            'quantity' => 4, 'empty_quantity' => 1]);
+        $seller = User::create(['name' => 'Vendedor sem posto', 'username' => 'sem_posto',
+            'password' => 'password12345', 'is_active' => true]);
+        $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
+
+        $this->actingAs($seller)->get('/dashboard')->assertOk()
+            ->assertSee('Botijas alocadas por banca')
+            ->assertViewHas('standOverview', function ($rows) use ($first, $second) {
+                return $rows->count() === 2
+                    && $rows[0]['location']->id === $first->id
+                    && $rows[0]['available'] === 4 && $rows[0]['empty'] === 2
+                    && $rows[0]['damaged'] === 1 && $rows[0]['total'] === 7
+                    && $rows[1]['location']->id === $second->id
+                    && $rows[1]['available'] === 4 && $rows[1]['empty'] === 1
+                    && $rows[1]['total'] === 5;
+            });
+
+        $seller->update(['sales_location_id' => $first->id]);
+        $this->actingAs($seller->fresh())->get('/dashboard')->assertOk()
+            ->assertSee('Botijas na Banca Centro')
+            ->assertDontSee('Botijas alocadas por banca');
     }
 
     public function test_product_without_both_sale_prices_stays_in_stock_but_cannot_be_allocated_or_sold(): void
@@ -143,12 +330,13 @@ class SalesFlowTest extends TestCase
         $this->assertSame(20000, $metrics['wholesale']['margin_cents']);
         $this->assertSame(48000, $metrics['unit']['revenue_cents']);
         $this->assertSame(18000, $metrics['unit']['margin_cents']);
-        $this->get('/sales')->assertOk()->assertSee('ABC-123-MP')->assertSee('João Silva')->assertSee('1.180,00 MT')
+        $this->get('/sales')->assertOk()->assertSee('ABC-123-MP')->assertSee('João Silva')
+            ->assertSee('700,00 MT')->assertSee('480,00 MT')
             ->assertSee('data-sale-confirm="Venda a grosso"', false)
-            ->assertSee('data-sale-confirm="Venda por unidade"', false)
+            ->assertSee('Abrir fecho diário das bancas')
             ->assertSee('data-sale-confirm-dialog', false)->assertSee('Confirmar venda')
-            ->assertDontSee('Disponibilidade para vendas');
-        $this->get('/dashboard')->assertOk()->assertSee('A grosso · camiões')->assertSee('Por unidade · bancas')->assertSee('1.180,00 MT');
+            ->assertDontSee('Estoque para venda')->assertDontSee('Vendas acumuladas · hoje');
+        $this->get('/dashboard')->assertOk()->assertSee('Vendas de hoje')->assertSee('1.180,00 MT')->assertDontSee('Vendas por tipo');
         $this->get('/allocations')->assertOk()->assertSee('Banca 1');
 
         $this->post("/products/{$product->id}/stock", ['quantity_added' => 4])->assertSessionHas('success');
@@ -163,7 +351,7 @@ class SalesFlowTest extends TestCase
         $this->get('/dashboard')->assertOk()->assertSee('1.180,00 MT');
     }
 
-    public function test_sales_page_shows_available_stock_for_every_product_at_the_selected_point(): void
+    public function test_sales_page_shows_only_sale_cards_above_recent_history(): void
     {
         $this->artisan('db:seed')->assertSuccessful();
         $productA = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 20, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
@@ -176,26 +364,25 @@ class SalesFlowTest extends TestCase
 
         $this->actingAs($this->owner());
         $response = $this->get('/sales')->assertOk()
-            ->assertSee('Estoque para venda')->assertSee('Estoque central · grosso')
-            ->assertSee('Banca Norte · unidade')->assertSee('Banca Sul · unidade')
-            ->assertSee('sales-stock-cards', false)
+            ->assertSee('Venda a grosso')->assertSee('Vendas por unidade')->assertSee('<h2>Histórico de vendas</h2>', false)
+            ->assertDontSee('Estoque para venda')->assertDontSee('Vendas acumuladas · hoje')
             ->assertViewHas('centralStock', fn ($stock) => $stock[$productA->id] === 12 && $stock[$productB->id] === 5)
             ->assertViewHas('standStock', fn ($stock) => $stock[$standA->id][$productA->id] === 5
                 && $stock[$standA->id][$productB->id] === 2 && $stock[$standB->id][$productA->id] === 3);
         $this->assertLessThan(
-            strpos($response->getContent(), 'class="operation-grid"'),
-            strpos($response->getContent(), 'class="sales-stock-cards"')
+            strpos($response->getContent(), '<h2>Histórico de vendas</h2>'),
+            strpos($response->getContent(), 'class="operation-grid ')
         );
 
         $seller = User::create(['name' => 'Banca Norte', 'username' => 'norte', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $standA->id]);
         $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
         $this->actingAs($seller);
-        $this->get('/sales')->assertOk()->assertSee('Banca Norte')->assertSee('Botija 6Kg · Galp')
-            ->assertDontSee('Banca Sul')->assertDontSee('Estoque central · grosso')
+        $this->get('/sales')->assertOk()->assertSee('Vendas por unidade')->assertDontSee('<h2>Venda a grosso</h2>', false)
+            ->assertDontSee('Estoque para venda')->assertDontSee('Banca Sul')
             ->assertViewHas('standStock', fn ($stock) => $stock->has($standA->id) && ! $stock->has($standB->id));
     }
 
-    public function test_sales_accumulated_card_shows_only_todays_sales_at_the_users_location(): void
+    public function test_sales_page_no_longer_shows_accumulated_metrics_for_a_point_seller(): void
     {
         $this->artisan('db:seed')->assertSuccessful();
         $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 20, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
@@ -214,11 +401,9 @@ class SalesFlowTest extends TestCase
             ]);
         }
 
-        $response = $this->actingAs($seller)->get('/sales')->assertOk();
-        $this->assertMatchesRegularExpression(
-            '/<span>Vendas acumuladas · hoje<\/span>\s*<strong>320,00 MT<\/strong>\s*<small>Banca Norte<\/small>\s*<small>Margem do dia 120,00 MT<\/small>/u',
-            $response->getContent()
-        );
+        $this->actingAs($seller)->get('/sales')->assertOk()
+            ->assertSee('Vendas por unidade')->assertSee('<h2>Histórico de vendas</h2>', false)
+            ->assertDontSee('Vendas acumuladas · hoje')->assertDontSee('Margem do dia');
     }
 
     public function test_allocation_stock_table_shows_total_quantity_for_each_location(): void
@@ -239,7 +424,7 @@ class SalesFlowTest extends TestCase
             ->assertViewHas('standTotals', fn ($totals) => $totals[$north->id] === 7 && $totals[$south->id] === 4)
             ->assertSee('Total por local');
         $this->assertMatchesRegularExpression(
-            '/<tr class="allocation-totals">\s*<th scope="row">Total por local<\/th>\s*<th class="num">19<\/th>\s*<th class="num">0<\/th>\s*<th class="num">7<\/th>\s*<th class="num">4<\/th>\s*<th class="num">30<\/th>/s',
+            '/<tr class="allocation-totals">\s*<th scope="row">Total por local<\/th>\s*<th class="num">19<\/th>\s*<th class="num">7<\/th>\s*<th class="num">4<\/th>\s*<th class="num">30<\/th>/s',
             $response->getContent()
         );
     }
@@ -263,13 +448,14 @@ class SalesFlowTest extends TestCase
         $this->actingAs($seller->fresh());
         $this->get('/sales')->assertOk();
         $this->get('/allocations')->assertOk();
-        $this->get('/dashboard')->assertForbidden();
+        $this->get('/dashboard')->assertOk()->assertDontSee('Investimento total');
         $this->get('/access/users')->assertForbidden();
     }
 
     public function test_sales_page_shows_only_shared_group_history_and_general_history_requires_permission(): void
     {
         $this->artisan('db:seed')->assertSuccessful();
+        $warehouse = Location::where('kind', 'warehouse')->firstOrFail();
         $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 20, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
         $salesPermission = Permission::where('key', 'sales.wholesale.create')->firstOrFail();
         $historyPermission = Permission::where('key', 'sales.history.view')->firstOrFail();
@@ -278,9 +464,9 @@ class SalesFlowTest extends TestCase
         $groupA->permissions()->attach($salesPermission);
         $groupB->permissions()->attach($salesPermission);
 
-        $sellerA = User::create(['name' => 'Vendedor A', 'username' => 'vendedora', 'password' => 'password12345', 'is_active' => true]);
-        $colleagueA = User::create(['name' => 'Colega A', 'username' => 'colegaa', 'password' => 'password12345', 'is_active' => true]);
-        $sellerB = User::create(['name' => 'Vendedor B', 'username' => 'vendedorb', 'password' => 'password12345', 'is_active' => true]);
+        $sellerA = User::create(['name' => 'Vendedor A', 'username' => 'vendedora', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $warehouse->id]);
+        $colleagueA = User::create(['name' => 'Colega A', 'username' => 'colegaa', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $warehouse->id]);
+        $sellerB = User::create(['name' => 'Vendedor B', 'username' => 'vendedorb', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $warehouse->id]);
         $auditor = User::create(['name' => 'Auditor', 'username' => 'auditor', 'password' => 'password12345', 'is_active' => true]);
         $sellerA->groups()->attach($groupA);
         $colleagueA->groups()->attach($groupA);
@@ -301,11 +487,11 @@ class SalesFlowTest extends TestCase
         $this->get("/sales/{$otherSale->id}/delivery-guide")->assertForbidden();
 
         $this->actingAs($auditor);
-        $this->get('/')->assertRedirect('/modules');
+        $this->get('/')->assertRedirect('/dashboard');
         $this->get('/sales')->assertForbidden();
         $this->get('/sales/history')->assertOk()->assertSee('AAA-111')->assertSee('AAB-222')->assertSee('BBB-333')
             ->assertDontSee('Registar venda a grosso')->assertDontSee('Cancelar');
-        $this->get('/modules')->assertOk()->assertSee('href="'.route('sales.history').'"', false);
+        $this->get('/dashboard')->assertOk()->assertSee('href="'.route('sales.history').'"', false);
     }
 
     public function test_general_history_filters_daily_weekly_monthly_and_exports_matching_pdf(): void
@@ -488,7 +674,7 @@ class SalesFlowTest extends TestCase
                 && $daily['totals']['orders'] === 0);
 
         $filtered = $this->get('/sales/history?period=day&date=2026-10-22&location_id='.$north->id)->assertOk()
-            ->assertSee('Estoque disponível')->assertSee('Produtos por posto')->assertSee('Estoque baixo');
+            ->assertSee('Estoque disponível')->assertSee('Produtos por posto')->assertSee('O alerta de estoque mínimo');
         $filtered->assertViewHas('summary', fn ($summary) => $summary['unit']['orders'] === 1
                 && $summary['unit']['revenue_cents'] === 41000 && $summary['wholesale']['orders'] === 0)
             ->assertViewHas('pointDaily', fn ($daily) => count($daily['rows']) === 1
@@ -580,6 +766,10 @@ class SalesFlowTest extends TestCase
 
         $this->get('/sales')->assertOk()->assertSee('data-cancel-sale-dialog', false)
             ->assertSee('Motivo do cancelamento')->assertDontSee("onsubmit=\"return confirm('Cancelar esta venda", false);
+        $this->get("/sales/{$unit->id}/cancel")->assertOk()
+            ->assertSee('Cancelar venda')->assertSee('Motivo do cancelamento')
+            ->assertSee('action="'.route('sales.cancel', $unit).'"', false);
+        $this->assertNull($unit->fresh()->cancelled_at);
         $this->post("/sales/{$unit->id}/cancel")->assertSessionHasErrors('cancellation_reason');
         $this->post("/sales/{$unit->id}/cancel", ['cancellation_reason' => '   '])->assertSessionHasErrors('cancellation_reason');
         $this->assertSame(12, $product->fresh()->quantity);
@@ -590,6 +780,9 @@ class SalesFlowTest extends TestCase
         $this->assertNotNull($unit->fresh()->cancelled_at);
         $this->assertSame($owner->id, $unit->fresh()->cancelled_by_user_id);
         $this->assertSame('Cliente desistiu', $unit->order->fresh()->cancellation_reason);
+        $this->get("/sales/{$unit->id}/cancel")->assertOk()
+            ->assertSee('Esta venda já foi cancelada.')
+            ->assertDontSee('Confirmar cancelamento');
         $this->assertSame(0, app(SalesMetrics::class)->build()['unit']['revenue_cents']);
         $this->post("/sales/{$unit->id}/cancel", ['cancellation_reason' => 'Duplicado'])->assertStatus(409);
         $this->assertSame(15, $product->fresh()->quantity);
@@ -604,6 +797,31 @@ class SalesFlowTest extends TestCase
             ->assertDontSee('<th>Estado</th>', false)
             ->assertDontSee('Cancelada');
         $this->get("/sales/{$wholesale->id}/delivery-guide")->assertStatus(409);
+    }
+
+    public function test_confirmed_daily_closure_hides_cancellation_and_direct_link_explains_why(): void
+    {
+        $owner = $this->owner();
+        $this->actingAs($owner);
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 3])->assertSessionHas('success');
+        $this->post('/sales/unit', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 1])->assertSessionHas('success');
+        $sale = ProductSale::firstOrFail();
+        DailyStandClosure::create([
+            'location_id' => $stand->id,
+            'business_date' => $sale->sold_at->toDateString(),
+            'created_by_user_id' => $owner->id,
+        ]);
+
+        $this->get('/sales/unit')->assertOk()->assertSee('Ver fecho')
+            ->assertDontSee('data-cancel-url="'.route('sales.cancel', $sale).'"', false);
+        $this->get("/sales/{$sale->id}/cancel")->assertOk()
+            ->assertSee('fecho confirmado')->assertSee('Abrir fecho diário desta banca')
+            ->assertDontSee('Confirmar cancelamento');
+        $this->post("/sales/{$sale->id}/cancel", ['cancellation_reason' => 'Erro'])
+            ->assertStatus(409);
+        $this->assertNull($sale->fresh()->cancelled_at);
     }
 
     public function test_wholesale_guide_can_be_downloaded_and_is_limited_to_the_assigned_vehicle(): void
@@ -796,7 +1014,9 @@ class SalesFlowTest extends TestCase
         $this->assertSame(5, $product->quantity);
         $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Avaria na chegada'])->assertSessionHas('success');
         $this->assertSame(2, $product->fresh()->damaged_quantity);
-        $this->get('/dashboard')->assertViewHas('totalUnits', 3)->assertViewHas('damagedUnits', 2);
+        $dashboard = $this->get('/dashboard')->assertViewHas('totalUnits', 3)
+            ->assertViewHas('damagedUnits', 2)->assertViewHas('warehouseTotal', 5);
+        $this->assertMatchesRegularExpression('/<span class="metric-label">Botijas disponíveis<\/span>\s*<strong>3<\/strong>/', $dashboard->getContent());
         $this->get('/products')->assertSee('3 disponíveis')->assertSee('2 avariadas à parte');
         $this->get('/allocations')->assertViewHas('centralTotal', 3)->assertViewHas('overallTotal', 3);
         $this->assertDatabaseHas('product_stock_entries', ['product_id' => $product->id, 'quantity_added' => 5, 'damaged_quantity_added' => 0]);
@@ -811,48 +1031,122 @@ class SalesFlowTest extends TestCase
         $this->assertSame(3, $product->fresh()->damaged_quantity);
         $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Válvula danificada'])->assertSessionHas('success');
         $this->get('/sales')->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 3);
-        $this->get('/dashboard')->assertViewHas('damagedUnits', 5)->assertViewHas('totalUnits', 3)->assertViewHas('projectedUnits', 3);
+        $this->get('/dashboard')->assertViewHas('damagedUnits', 5)->assertViewHas('totalUnits', 3);
         $this->assertSame(3, StockDamageEvent::where('product_id', $product->id)->count());
     }
 
-    public function test_supplier_replacements_restore_only_damaged_units_at_the_receiving_location(): void
+    public function test_damage_registration_only_deducts_central_stock(): void
     {
-        $this->artisan('db:seed')->assertSuccessful();
         $this->actingAs($this->owner());
         $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
         $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
         $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 4])->assertSessionHas('success');
         $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Fuga'])->assertSessionHas('success');
-        $this->post('/damages', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 3, 'reason' => 'Válvula'])->assertSessionHas('success');
-        $this->post('/damages', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2, 'reason' => 'Excesso'])->assertSessionHasErrors('quantity');
-
-        $replace = ['product_id' => $product->id, 'quantity' => 1, 'destination' => 'central', 'supplier_name' => 'Fornecedor A', 'reference' => 'GUIA-42'];
-        $this->post('/damages/replacements', [...$replace, 'quantity' => 3])->assertSessionHasErrors('quantity');
-        $this->post('/damages/replacements', $replace)->assertSessionHas('success');
-        $this->assertSame(1, $product->fresh()->damaged_quantity);
+        $this->post('/damages', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 1, 'reason' => 'Válvula'])->assertSessionHasErrors('location_id');
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 5, 'reason' => 'Excesso'])->assertSessionHasErrors('quantity');
+        $this->assertSame(2, $product->fresh()->damaged_quantity);
         $this->assertSame(10, $product->fresh()->quantity);
-
-        $this->post('/damages/replacements', [...$replace, 'location_id' => $stand->id, 'destination' => 'same'])->assertSessionHas('success');
-        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 4, 'damaged_quantity' => 2]);
-        $this->post('/damages/replacements', [...$replace, 'location_id' => $stand->id, 'quantity' => 2])->assertSessionHas('success');
-        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2, 'damaged_quantity' => 0]);
-        $this->get('/sales')->assertOk()->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 7)
-            ->assertViewHas('standStock', fn ($stock) => $stock[$stand->id][$product->id] === 2);
-        $this->get('/damages')->assertOk()->assertSee('GUIA-42')->assertSee('Troca do fornecedor')
-            ->assertViewHas('centralDamaged', 1)->assertViewHas('standDamaged', 0);
-        $this->assertDatabaseHas('stock_damage_events', [
-            'product_id' => $product->id, 'location_id' => $stand->id,
-            'received_location_id' => null, 'kind' => 'supplier_replacement',
-            'quantity' => 2, 'supplier_name' => 'Fornecedor A', 'reference' => 'GUIA-42',
-        ]);
-
-        $seller = User::create(['name' => 'Vendedor', 'username' => 'vendedor', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $stand->id]);
-        $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
-        $this->actingAs($seller)->get('/damages')->assertOk()->assertDontSee('Confirmar troca');
-        $this->post('/damages/replacements', $replace)->assertForbidden();
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 4, 'damaged_quantity' => 0]);
+        $this->get('/sales')->assertOk()->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 4)
+            ->assertViewHas('standStock', fn ($stock) => $stock[$stand->id][$product->id] === 4);
+        $this->get('/damages')->assertOk()->assertViewHas('centralDamaged', 2)->assertSee('Registar troca do fornecedor');
+        $damage = StockDamageEvent::where('kind', 'detected')->firstOrFail();
+        $this->post("/damages/{$damage->id}/replacements", [])->assertSessionHasErrors(['quantity', 'replacement_date']);
     }
 
-    public function test_damage_registration_only_uses_existing_stock_and_replacement_restores_availability(): void
+    public function test_supplier_replacement_restores_available_stock_without_increasing_physical_stock(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9,
+            'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 3, 'reason' => 'Válvulas avariadas'])
+            ->assertSessionHas('success');
+        $damage = StockDamageEvent::where('kind', 'detected')->firstOrFail();
+        $url = "/damages/{$damage->id}/replacements";
+        $date = now()->subDay()->toDateString();
+        $replacement = ['quantity' => 2,
+            'replacement_date' => $date, 'supplier_name' => 'Fornecedor A',
+            'reference' => 'TR-42', 'note' => 'Botijas recebidas com gás'];
+
+        $this->post($url, [...$replacement, 'quantity' => 4])->assertSessionHasErrors('quantity');
+        $this->post($url, [...$replacement, 'replacement_date' => now()->addDay()->toDateString()])
+            ->assertSessionHasErrors('replacement_date');
+        $this->assertSame(3, $product->fresh()->damaged_quantity);
+
+        $this->post($url, $replacement)->assertSessionHas('success');
+        $this->assertSame(10, $product->fresh()->quantity);
+        $this->assertSame(1, $product->fresh()->damaged_quantity);
+        $this->get('/sales')->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 9);
+        $this->get('/products')->assertViewHas('warehouseFull', 10)->assertViewHas('warehouseDamaged', 1);
+        $this->assertDatabaseHas('stock_damage_events', ['product_id' => $product->id,
+            'kind' => 'supplier_replacement', 'quantity' => 2, 'source_damage_event_id' => $damage->id,
+            'supplier_name' => 'Fornecedor A', 'reference' => 'TR-42']);
+        $this->assertSame($date, StockDamageEvent::where('kind', 'supplier_replacement')->firstOrFail()->replacement_date->toDateString());
+        $this->get('/damages')->assertOk()->assertSee('Troca do fornecedor')->assertSee('TR-42')
+            ->assertSee('Observação: Botijas recebidas com gás');
+
+        $this->post("/damages/{$damage->id}/cancel", ['cancellation_reason' => 'Erro'])->assertStatus(409);
+        $this->post($url, $replacement)->assertSessionHasErrors('quantity');
+        $this->post($url, [...$replacement, 'quantity' => 1])->assertSessionHas('success');
+        $this->assertSame(0, $product->fresh()->damaged_quantity);
+        $this->assertSame(10, $product->fresh()->quantity);
+    }
+
+    public function test_replacement_is_linked_to_one_occurrence_and_other_occurrences_remain_cancellable(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9,
+            'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Primeira avaria'])->assertSessionHas('success');
+        $first = StockDamageEvent::where('kind', 'detected')->firstOrFail();
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Segunda avaria'])->assertSessionHas('success');
+        $second = StockDamageEvent::where('kind', 'detected')->latest('id')->firstOrFail();
+        $page = $this->get('/damages')->assertOk()->assertSee('data-damage-replacement-source', false);
+        preg_match('/<h2>Avariadas por produto<\/h2>.*?<\/section>/s', $page->getContent(), $balanceSection);
+        preg_match('/<h2>Histórico de ocorrências<\/h2>.*?<\/section>/s', $page->getContent(), $historySection);
+        $this->assertSame(1, substr_count($balanceSection[0], 'data-damage-replace-open'));
+        $this->assertStringNotContainsString('data-damage-replace-open', $historySection[0]);
+
+        $this->post("/damages/{$first->id}/replacements", ['quantity' => 1, 'replacement_date' => now()->toDateString()])
+            ->assertSessionHas('success');
+        $this->post("/damages/{$first->id}/replacements", ['quantity' => 2, 'replacement_date' => now()->toDateString()])
+            ->assertSessionHasErrors('quantity');
+        $this->post("/damages/{$first->id}/cancel", ['cancellation_reason' => 'Erro'])->assertStatus(409);
+        $this->assertSame(3, $product->fresh()->damaged_quantity);
+        $this->get('/damages')->assertOk()->assertSee('1 trocadas · 1 pendentes')
+            ->assertSee('0 trocadas · 2 pendentes');
+
+        $this->post("/damages/{$second->id}/cancel", ['cancellation_reason' => 'Registo duplicado'])
+            ->assertSessionHas('success');
+        $this->assertSame(1, $product->fresh()->damaged_quantity);
+        $this->assertSame(10, $product->fresh()->quantity);
+        $this->assertDatabaseHas('stock_damage_events', ['kind' => 'supplier_replacement',
+            'source_damage_event_id' => $first->id, 'quantity' => 1]);
+    }
+
+    public function test_existing_stand_damage_moves_to_central_without_changing_available_balances(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        ProductStandStock::create(['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 4, 'damaged_quantity' => 2]);
+        StockDamageEvent::create(['product_id' => $product->id, 'location_id' => $stand->id,
+            'kind' => 'detected', 'quantity' => 2, 'reason' => 'Registo anterior', 'created_by_user_id' => auth()->id()]);
+
+        $migration = require database_path('migrations/2026_12_13_000001_centralize_damaged_stock.php');
+        $migration->up();
+
+        $this->assertSame(10, $product->fresh()->quantity);
+        $this->assertSame(2, $product->fresh()->damaged_quantity);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $stand->id,
+            'quantity' => 2, 'damaged_quantity' => 0]);
+        $this->assertDatabaseHas('stock_damage_events', ['product_id' => $product->id,
+            'location_id' => $stand->id, 'reason' => 'Registo anterior']);
+        $this->get('/sales')->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 6)
+            ->assertViewHas('standStock', fn ($stock) => $stock[$stand->id][$product->id] === 2);
+    }
+
+    public function test_damage_registration_only_uses_existing_central_stock(): void
     {
         $this->actingAs($this->owner());
         $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 3, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
@@ -874,14 +1168,64 @@ class SalesFlowTest extends TestCase
         $this->assertSame(0, \App\Models\ProductStockEntry::count());
         $this->assertDatabaseHas('stock_damage_events', ['product_id' => $product->id, 'kind' => 'detected', 'quantity' => 3]);
         $this->get('/sales')->assertOk()->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 0);
-        $this->post('/damages/replacements', [
-            'product_id' => $product->id, 'quantity' => 2, 'destination' => 'central',
-            'supplier_name' => 'Fornecedor A',
-        ])->assertSessionHas('success');
+        $damage = StockDamageEvent::where('kind', 'detected')->firstOrFail();
+        $this->post("/damages/{$damage->id}/replacements", [])->assertSessionHasErrors(['quantity', 'replacement_date']);
         $this->assertSame(3, $product->fresh()->quantity);
+        $this->assertSame(3, $product->fresh()->damaged_quantity);
+        $this->get('/sales')->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 0);
+        $this->get('/dashboard')->assertViewHas('totalUnits', 0)->assertViewHas('damagedUnits', 3);
+    }
+
+    public function test_additional_damage_is_a_new_occurrence_and_existing_occurrences_cannot_be_edited(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Fuga'])->assertSessionHas('success');
+        $event = StockDamageEvent::firstOrFail();
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 1, 'reason' => 'Válvula'])->assertSessionHas('success');
+        $this->assertSame(3, $product->fresh()->damaged_quantity);
+        $this->assertSame(2, StockDamageEvent::where('kind', 'detected')->count());
+        $this->assertDatabaseHas('stock_damage_events', ['id' => $event->id, 'quantity' => 2, 'reason' => 'Fuga']);
+        $this->patch("/damages/{$event->id}", ['product_id' => $product->id, 'quantity' => 5, 'reason' => 'Alterar'])->assertNotFound();
+        $this->assertSame(3, $product->fresh()->damaged_quantity);
+        $this->get('/damages')->assertOk()->assertSee('Cancelar')->assertDontSee('data-damage-edit-open');
+
+        $event->revisions()->create([
+            'changed_by_user_id' => auth()->id(), 'old_product_id' => $product->id,
+            'new_product_id' => $product->id, 'old_quantity' => 1, 'new_quantity' => 2,
+            'old_reason' => 'Avaria', 'new_reason' => 'Fuga',
+        ]);
+        $this->get('/damages')->assertOk()->assertSee('Ver 1 correção');
+    }
+
+    public function test_manual_damage_cancellation_requires_reason_and_restores_central_availability_once(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Fuga'])->assertSessionHas('success');
+        $event = StockDamageEvent::firstOrFail();
+        $this->post("/damages/{$event->id}/cancel", [])->assertSessionHasErrors('cancellation_reason');
+        $this->post("/damages/{$event->id}/cancel", ['cancellation_reason' => '  Erro de contagem  '])->assertSessionHas('success');
+        $this->assertSame(0, $product->fresh()->damaged_quantity);
+        $this->assertSame(5, app(\App\Services\InventoryBalances::class)->centralQuantity($product->fresh()));
+        $this->assertSame('Erro de contagem', $event->fresh()->cancellation_reason);
+        $this->post("/damages/{$event->id}/cancel", ['cancellation_reason' => 'Novamente'])->assertStatus(409);
+        $this->patch("/damages/{$event->id}", ['product_id' => $product->id, 'quantity' => 1, 'reason' => 'Editar'])->assertNotFound();
+        $this->get('/damages')->assertOk()->assertSee('Erro de contagem');
+    }
+
+    public function test_sale_damage_events_cannot_be_changed_from_damage_history(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 1, 'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $this->post('/sales/wholesale', ['product_id' => $product->id, 'quantity' => 1,
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'Motorista'])->assertSessionHas('success');
+        $sale = ProductSale::firstOrFail();
+        $this->post("/sales/{$sale->id}/return", ['quantity' => 1, 'reason' => 'Fuga'])->assertSessionHas('success');
+        $event = StockDamageEvent::firstOrFail();
+        $this->patch("/damages/{$event->id}", ['product_id' => $product->id, 'quantity' => 1, 'reason' => 'Alterar'])->assertNotFound();
+        $this->post("/damages/{$event->id}/cancel", ['cancellation_reason' => 'Alterar'])->assertForbidden();
         $this->assertSame(1, $product->fresh()->damaged_quantity);
-        $this->get('/sales')->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 2);
-        $this->get('/dashboard')->assertViewHas('totalUnits', 2)->assertViewHas('damagedUnits', 1);
     }
 
     public function test_damaged_return_exchanges_available_units_and_refunds_the_remainder(): void
@@ -899,9 +1243,9 @@ class SalesFlowTest extends TestCase
         $this->assertSame(0, StockDamageEvent::count());
         $this->post($url, ['quantity' => 2, 'reason' => 'Botijas com fuga'])->assertSessionHas('success');
         $this->assertSame(9, $product->fresh()->quantity);
-        $this->assertSame(0, $product->fresh()->damaged_quantity);
-        $this->assertSame(2, ProductStandStock::firstOrFail()->quantity);
-        $this->assertSame(2, ProductStandStock::firstOrFail()->damaged_quantity);
+        $this->assertSame(2, $product->fresh()->damaged_quantity);
+        $this->assertSame(0, ProductStandStock::firstOrFail()->quantity);
+        $this->assertSame(0, ProductStandStock::firstOrFail()->damaged_quantity);
         $this->assertSame(1, $item->fresh()->refunded_quantity);
         $this->assertDatabaseHas('stock_damage_events', ['product_sale_id' => $item->id, 'kind' => 'exchange', 'quantity' => 1, 'refund_cents' => 0]);
         $this->assertDatabaseHas('stock_damage_events', ['product_sale_id' => $item->id, 'kind' => 'refund', 'quantity' => 1, 'refund_cents' => 16000]);
@@ -913,7 +1257,7 @@ class SalesFlowTest extends TestCase
         $this->assertSame(1, $metrics['unit']['quantity']);
         $this->assertSame(16000, $metrics['unit']['revenue_cents']);
         $this->assertSame(6000, $metrics['unit']['margin_cents']);
-        $this->get('/sales')->assertOk()->assertSee('Troca / reembolso')->assertSee('Reembolsos hoje: 160,00 MT');
+        $this->get('/sales')->assertOk()->assertSee('Troca / reembolso')->assertDontSee('Reembolsos hoje: 160,00 MT');
         $date = now()->toDateString();
         $this->get('/sales/history?period=day&date='.$date)->assertOk()
             ->assertViewHas('summary', fn ($summary) => $summary['unit']['revenue_cents'] === 16000 && $summary['unit']['refund_cents'] === 16000)
@@ -937,7 +1281,7 @@ class SalesFlowTest extends TestCase
         $this->assertDatabaseHas('stock_damage_events', ['product_sale_id' => $item->id, 'kind' => 'refund', 'refund_cents' => 14000]);
     }
 
-    public function test_seller_can_mark_damage_only_at_their_assigned_stand(): void
+    public function test_seller_cannot_register_central_damage_without_warehouse_permission(): void
     {
         $this->artisan('db:seed')->assertSuccessful();
         $this->actingAs($this->owner());
@@ -951,12 +1295,12 @@ class SalesFlowTest extends TestCase
         $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
         $this->actingAs($seller);
 
+        $this->get('/damages')->assertForbidden();
         $this->post('/damages', ['product_id' => $product->id, 'location_id' => $otherStand->id, 'quantity' => 1, 'reason' => 'Fuga'])->assertForbidden();
-        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Válvula avariada'])->assertSessionHas('success');
-        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $ownStand->id, 'quantity' => 3, 'damaged_quantity' => 2]);
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 2, 'reason' => 'Válvula avariada'])->assertForbidden();
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $ownStand->id, 'quantity' => 3, 'damaged_quantity' => 0]);
         $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $otherStand->id, 'quantity' => 3, 'damaged_quantity' => 0]);
-        $this->post('/sales/unit', ['product_id' => $product->id, 'location_id' => $ownStand->id, 'quantity' => 2])->assertSessionHasErrors('items.0.quantity');
-        $this->post('/sales/unit', ['product_id' => $product->id, 'location_id' => $ownStand->id, 'quantity' => 1])->assertSessionHas('success');
+        $this->post('/sales/unit', ['product_id' => $product->id, 'location_id' => $ownStand->id, 'quantity' => 2])->assertSessionHas('success');
     }
 
     public function test_refund_is_counted_on_its_own_date_in_daily_history(): void

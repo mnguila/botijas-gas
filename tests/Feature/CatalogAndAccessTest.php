@@ -6,6 +6,8 @@ use App\Models\AccessGroup;
 use App\Models\Location;
 use App\Models\Permission;
 use App\Models\Product;
+use App\Models\ProductAllocation;
+use App\Models\ProductStandStock;
 use App\Models\ProductStockEntry;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -45,16 +47,70 @@ class CatalogAndAccessTest extends TestCase
         }
     }
 
+    public function test_new_menu_permissions_are_independent_and_existing_grants_can_be_migrated(): void
+    {
+        $listedKeys = collect(config('access.areas'))->flatMap(fn (array $area) => collect($area['sections'])->flatten())->all();
+        $assignableKeys = array_values(array_filter(array_keys(config('access.permissions')),
+            fn (string $key) => ! str_starts_with($key, 'access.grant.')));
+        $this->assertEqualsCanonicalizing($assignableKeys, $listedKeys);
+        $this->artisan('db:seed')->assertSuccessful();
+        $owner = $this->owner();
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $seller = User::create(['name' => 'Vendedora', 'username' => 'vendedora', 'password' => 'password12345',
+            'is_active' => true, 'sales_location_id' => $stand->id]);
+        $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
+
+        $this->actingAs($seller);
+        $this->get('/sales')->assertOk()->assertDontSee('Abrir fecho diário das bancas');
+        $this->get('/daily-closings')->assertForbidden();
+        $this->get('/damages')->assertForbidden();
+
+        $this->actingAs($owner);
+        $this->get('/access/groups')->assertOk()->assertSee('Fecho diário das bancas')
+            ->assertSee('Registar e consultar avarias no armazém central')
+            ->assertDontSee('Confirmar trocas de botijas avariadas pelo fornecedor');
+        $group = AccessGroup::create(['name' => 'Armazém']);
+        $group->permissions()->attach(Permission::where('key', 'products.manage')->firstOrFail());
+        $warehouse = User::create(['name' => 'Armazém', 'username' => 'armazem', 'password' => 'password12345', 'is_active' => true]);
+        $warehouse->groups()->attach($group);
+
+        $migration = require database_path('migrations/2026_12_12_000006_add_menu_permissions.php');
+        $migration->up();
+        $replacementMigration = require database_path('migrations/2026_12_12_000007_add_damage_replacement_permission.php');
+        $replacementMigration->up();
+        $centralMigration = require database_path('migrations/2026_12_13_000001_centralize_damaged_stock.php');
+        $centralMigration->up();
+        $this->assertTrue($seller->fresh()->hasPermission('sales.closings.manage'));
+        $this->assertFalse($seller->fresh()->hasPermission('damages.central.manage'));
+        $this->assertTrue($warehouse->fresh()->hasPermission('damages.central.manage'));
+        $this->assertFalse($warehouse->fresh()->hasPermission('sales.closings.manage'));
+        $this->assertDatabaseMissing('permissions', ['key' => 'damages.replace']);
+
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 2, 'purchase_price' => 100]);
+        $this->post('/damages', ['product_id' => $product->id, 'quantity' => 1, 'reason' => 'Fuga'])->assertSessionHas('success');
+        $damageId = DB::table('stock_damage_events')->value('id');
+
+        $this->actingAs($seller);
+        $this->get('/daily-closings')->assertOk();
+        $this->get('/damages')->assertForbidden();
+        $this->post("/damages/{$damageId}/replacements", [])->assertForbidden();
+
+        $this->actingAs($warehouse);
+        $this->get('/damages')->assertOk()->assertSee('<h2>Registar avaria</h2>', false)
+            ->assertSee('Registar troca do fornecedor');
+        $this->post("/damages/{$damageId}/replacements", [])->assertSessionHasErrors(['quantity', 'replacement_date']);
+    }
+
     public function test_catalog_access_sales_and_allocation_pages_are_available(): void
     {
         $this->actingAs($this->owner());
-        $this->get('/')->assertRedirect('/modules');
+        $this->get('/')->assertRedirect('/dashboard');
         $this->get('/dashboard')->assertOk()->assertSee('Investimento em produtos');
         $this->get('/products')->assertOk()->assertSee('Adicionar produto');
         $this->get('/locations')->assertOk()->assertSee('Adicionar local de venda');
         $this->get('/access/users')->assertOk()->assertSee('Adicionar utilizador');
         $this->get('/access/groups')->assertOk()->assertSee('Adicionar grupo');
-        $this->get('/sales')->assertOk()->assertSee('Vendas de botijas');
+        $this->get('/sales')->assertOk()->assertSee('Venda a grosso');
         $this->get('/allocations')->assertOk()->assertSee('Alocar botijas às bancas');
         foreach (['/stock', '/movements'] as $path) $this->get($path)->assertNotFound();
         $this->assertFalse(Schema::hasTable('stock_movements'));
@@ -78,7 +134,30 @@ class CatalogAndAccessTest extends TestCase
         $this->post('/locations', ['name' => 'Local com matrícula', 'plate' => 'ABC-123-MP'])->assertSessionHasErrors('plate');
         $this->post('/locations', ['name' => 'Banca 1'])->assertSessionHas('success');
         $this->assertDatabaseHas('locations', ['name' => 'Banca 1', 'kind' => 'physical', 'plate' => null, 'is_sales_point' => true]);
-        $this->assertSame(1, Location::count());
+        $this->assertSame(1, Location::where('kind', 'physical')->count());
+    }
+
+    public function test_minimum_stock_can_be_set_edited_and_warns_when_available_stock_reaches_it(): void
+    {
+        $this->actingAs($this->owner());
+        $data = ['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5,
+            'minimum_stock' => 5, 'purchase_price' => 100, 'reseller_price' => 130, 'unit_price' => 150];
+        $this->post('/products', $data)->assertSessionHas('success');
+        $product = Product::firstOrFail();
+        $this->assertSame(5, $product->minimum_stock);
+        $this->get('/products')->assertOk()->assertSee('Estoque baixo');
+        $this->get('/dashboard')->assertOk()->assertSee('Estoque baixo em 1 produto');
+
+        $this->post("/products/{$product->id}/stock", ['quantity_added' => 1])->assertSessionHas('success');
+        $this->get('/dashboard')->assertOk()->assertDontSee('Estoque baixo em 1 produto');
+        $product->update(['damaged_quantity' => 1]);
+        $this->get('/dashboard')->assertOk()->assertSee('Estoque baixo em 1 produto');
+
+        $this->patch("/products/{$product->id}", [...$data, 'minimum_stock' => null])->assertSessionHas('success');
+        $this->assertNull($product->fresh()->minimum_stock);
+        $this->get('/products')->assertOk()->assertDontSee('Estoque baixo');
+        $this->get('/dashboard')->assertOk()->assertDontSee('Estoque baixo em 1 produto');
+        $this->patch("/products/{$product->id}", [...$data, 'minimum_stock' => -1])->assertSessionHasErrors('minimum_stock');
     }
 
     public function test_products_page_keeps_orphaned_stock_history_visible_without_failing(): void
@@ -94,7 +173,7 @@ class CatalogAndAccessTest extends TestCase
         $this->get('/products')->assertOk()->assertSee('Produto removido #999999')->assertSee('Saldo histórico');
     }
 
-    public function test_sales_location_can_be_renamed_deactivated_and_reactivated_without_losing_stock(): void
+    public function test_sales_location_can_only_be_deactivated_after_allocated_stock_is_regularized(): void
     {
         $this->actingAs($this->owner());
         $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10, 'purchase_price' => 100, 'reseller_price' => 130, 'unit_price' => 150]);
@@ -105,21 +184,47 @@ class CatalogAndAccessTest extends TestCase
         $this->patch("/locations/{$stand->id}", ['name' => ' '.$other->name.' '])->assertSessionHasErrors('name');
         $this->patch("/locations/{$stand->id}", ['name' => 'Banca Centro'])->assertSessionHas('success');
         $this->assertSame('Banca Centro', $stand->fresh()->name);
+        $this->get('/locations')->assertOk()->assertSee('id="location-stock-dialog"', false)
+            ->assertSee('data-full="4"', false);
+        $this->patch("/locations/{$stand->id}/status", ['_location_status_id' => $stand->id])
+            ->assertSessionHasErrors('location_status');
+        $this->assertTrue($stand->fresh()->is_active);
+        $allocation = ProductAllocation::firstOrFail();
+        $this->post("/allocations/{$allocation->id}/cancel", ['cancellation_reason' => 'Alocação registada por engano'])
+            ->assertSessionHas('success');
         $this->patch("/locations/{$stand->id}/status")->assertSessionHas('success');
         $this->assertFalse($stand->fresh()->is_active);
         $this->get('/locations')->assertOk()->assertSee('Banca Centro')->assertSee('Inativo')->assertSee('Ativar');
-        $this->get('/allocations')->assertOk()->assertSee('Banca Centro (inativo)')->assertViewHas('standTotals', fn ($totals) => $totals[$stand->id] === 4);
+        $this->get('/allocations')->assertOk()->assertSee('Banca Centro (inativo)')->assertViewHas('standTotals', fn ($totals) => $totals[$stand->id] === 0);
         $this->get('/sales')->assertOk()->assertViewHas('stands', fn ($stands) => ! $stands->contains('id', $stand->id));
         $this->get('/sales/points')->assertOk()->assertViewHas('salesPoints', fn ($points) => ! $points->contains('id', $stand->id));
         $this->get('/sales/history')->assertOk()->assertViewHas('points', fn ($points) => $points->contains('id', $stand->id));
         $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 1])->assertSessionHasErrors('location_id');
-        $this->post('/allocation-requests', ['location_id' => $stand->id, 'quantities' => [$product->id => 1]])->assertSessionHasErrors('location_id');
+        $this->post('/allocation-requests', ['location_id' => $stand->id, 'quantities' => [$product->id => 1]])->assertNotFound();
         $this->post('/sales/unit', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 1])->assertSessionHasErrors('location_id');
-        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 4]);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 0]);
 
         $this->patch("/locations/{$stand->id}/status")->assertSessionHas('success');
         $this->assertTrue($stand->fresh()->is_active);
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 1])->assertSessionHas('success');
         $this->post('/sales/unit', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 1])->assertSessionHas('success');
+    }
+
+    public function test_empty_cylinders_and_outstanding_debts_also_block_deactivation(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 0,
+            'purchase_price' => 100, 'reseller_price' => 130, 'unit_price' => 150]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $stock = ProductStandStock::create(['product_id' => $product->id, 'location_id' => $stand->id,
+            'quantity' => 0, 'empty_quantity' => 2, 'debt_quantity' => 0]);
+
+        $this->patch("/locations/{$stand->id}/status")->assertSessionHasErrors('location_status');
+        $stock->update(['empty_quantity' => 0, 'debt_quantity' => 1]);
+        $this->patch("/locations/{$stand->id}/status")->assertSessionHasErrors('location_status');
+        $stock->update(['debt_quantity' => 0]);
+        $this->patch("/locations/{$stand->id}/status")->assertSessionHas('success');
+        $this->assertFalse($stand->fresh()->is_active);
     }
 
     public function test_dashboard_shows_investment_per_active_product_and_totals(): void
@@ -135,13 +240,14 @@ class CatalogAndAccessTest extends TestCase
             ->assertViewHas('totalInvestmentCents', 70075)
             ->assertViewHas('totalUnits', 9)
             ->assertViewHas('productCount', 3)
-            ->assertViewHas('productsWithStock', 3)
+            ->assertViewHas('warehouseEmpty', 0)
+            ->assertSee('Botijas vazias</span>', false)
+            ->assertDontSee('Produtos com estoque')
             ->assertViewHas('unpricedCount', 1)
             ->assertViewHas('resellerProfitCents', 16925)
             ->assertViewHas('unitProfitCents', 26925)
-            ->assertViewHas('projectedUnits', 5)
             ->assertSee('700,75 MT')->assertSee('300,75 MT')->assertSee('400,00 MT')
-            ->assertSee('Lucro potencial do estoque')->assertSee('169,25')->assertSee('269,25')
+            ->assertDontSee('Lucro potencial do estoque')->assertSee('169,25')->assertSee('269,25')
             ->assertSee('Sem custo')->assertDontSee('Botija 48Kg · Antigo');
     }
 
@@ -155,7 +261,6 @@ class CatalogAndAccessTest extends TestCase
         $this->get('/dashboard')->assertOk()
             ->assertViewHas('resellerProfitCents', 4000)
             ->assertViewHas('unitProfitCents', 17000)
-            ->assertViewHas('projectedUnits', 5)
             ->assertSee('-20,00 MT')->assertSee('40,00')->assertSee('170,00');
     }
 
@@ -180,7 +285,7 @@ class CatalogAndAccessTest extends TestCase
     {
         $this->actingAs($this->owner());
         $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 50, 'purchase_price' => 680, 'reseller_price' => 750, 'unit_price' => 790]);
-        $this->get("/products/{$product->id}/edit")->assertOk()->assertSee('Quantidade atual:')->assertDontSee('name="quantity"', false);
+        $this->get("/products/{$product->id}/edit")->assertOk()->assertSee('Quantidade atual:');
         $this->patch("/products/{$product->id}", ['brand' => 'Petro Gas', 'weight_kg' => 9, 'description' => 'Botija para uso doméstico', 'quantity' => 35, 'purchase_price' => 690, 'reseller_price' => 760, 'unit_price' => 800])->assertRedirect('/products');
         $this->assertDatabaseHas('products', ['id' => $product->id, 'description' => 'Botija para uso doméstico', 'quantity' => 50, 'purchase_price' => 690]);
         $this->post("/products/{$product->id}/stock", ['quantity_added' => 15, 'note' => 'Fornecedor'])->assertSessionHas('success');
@@ -305,71 +410,74 @@ class CatalogAndAccessTest extends TestCase
         $this->assertFalse($protected->fresh()->hasPermission('sales.unit.create'));
 
         $this->actingAs($owner);
-        $this->get('/access/users')->assertOk()->assertSee('Atribuir acessos do módulo Vendas de botijas');
+        $this->get('/access/users')->assertOk()->assertSee('Atribuir acessos da área Vendas de botijas');
     }
 
     public function test_username_login_and_inactive_account(): void
     {
         $owner = $this->owner();
         $this->get('/products')->assertRedirect('/login');
-        $this->post('/login', ['username' => 'ADMIN', 'password' => 'supersecret123'])->assertRedirect('/modules');
+        $this->post('/login', ['username' => 'ADMIN', 'password' => 'supersecret123'])->assertRedirect('/dashboard');
         $this->post('/logout')->assertRedirect('/login');
         $owner->is_active = false;
         $owner->save();
         $this->post('/login', ['username' => 'admin', 'password' => 'supersecret123'])->assertSessionHasErrors('username');
     }
 
-    public function test_module_menus_separate_sales_and_access_management_by_permission(): void
+    public function test_single_menu_shows_only_authorized_links_and_dashboard_is_available_to_everyone(): void
     {
-        $this->get('/modules')->assertRedirect('/login');
+        $this->get('/dashboard')->assertRedirect('/login');
         $this->artisan('db:seed')->assertSuccessful();
 
         $owner = $this->owner();
         $this->actingAs($owner);
-        $this->get('/modules')->assertOk()->assertSee('Vendas de botijas')
-            ->assertSee('Gestão de acessos')
+        $this->get('/modules')->assertRedirect('/dashboard');
+        $this->get('/dashboard')->assertOk()->assertSee('VENDAS DE BOTIJAS')
+            ->assertSee('GESTÃO DE ACESSOS')
             ->assertDontSee('Processos Aduaneiros')
             ->assertSee('href="'.route('dashboard.index').'"', false)
             ->assertSee('href="'.route('access.users').'"', false)
-            ->assertSee('MÓDULO 01')->assertSee('MÓDULO 02');
-        $this->get('/sales')->assertOk()->assertSee('Vendas de botijas')
-            ->assertSee('OPERAÇÃO')->assertSee('CONFIGURAÇÃO')
+            ->assertDontSee('Escolher módulo');
+        $this->get('/sales')->assertOk()->assertSee('VENDAS DE BOTIJAS')
             ->assertSee('href="'.route('allocations.index').'"', false)
             ->assertSee('href="'.route('products.index').'"', false)
             ->assertSee('href="'.route('locations.index').'"', false)
-            ->assertDontSee('href="'.route('access.users').'"', false)
-            ->assertDontSee('href="'.route('access.groups').'"', false);
+            ->assertSee('href="'.route('access.users').'"', false)
+            ->assertSee('href="'.route('customers.index').'"', false);
         $this->get('/access/users')->assertOk()->assertSee('Gestão de acessos')
             ->assertSee('href="'.route('access.groups').'"', false)
-            ->assertDontSee('href="'.route('sales.index').'"', false)
-            ->assertDontSee('href="'.route('products.index').'"', false);
-        $this->get('/profile')->assertOk()->assertSee('Escolher módulo')
-            ->assertDontSee('href="'.route('sales.index').'"', false)
-            ->assertDontSee('href="'.route('access.users').'"', false);
+            ->assertSee('href="'.route('sales.unit.index').'"', false)
+            ->assertSee('href="'.route('sales.wholesale.index').'"', false)
+            ->assertSee('href="'.route('products.index').'"', false);
+        $this->get('/profile')->assertOk()->assertSee('href="'.route('sales.unit.index').'"', false)
+            ->assertSee('href="'.route('sales.wholesale.index').'"', false)
+            ->assertSee('href="'.route('access.users').'"', false);
 
         $seller = User::create(['name' => 'Vendedor', 'username' => 'vendedor', 'password' => 'password12345', 'is_active' => true]);
         $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
         $this->actingAs($seller);
-        $this->get('/modules')->assertOk()->assertSee('href="'.route('sales.index').'"', false)
-            ->assertSee('Gestão de acessos')
-            ->assertSee('Sem acesso atribuído')
-            ->assertDontSee('href="'.route('access.users').'"', false);
+        $this->get('/dashboard')->assertOk()->assertSee('href="'.route('sales.unit.index').'"', false)
+            ->assertDontSee('href="'.route('sales.wholesale.index').'"', false)
+            ->assertDontSee('href="'.route('access.users').'"', false)
+            ->assertDontSee('Investimento total')->assertDontSee('Custo fornecedor');
         $this->get('/sales')->assertOk()->assertSee('Vendas')->assertDontSee('href="'.route('access.users').'"', false);
         $this->get('/access/users')->assertForbidden();
 
         $accessManager = User::create(['name' => 'Gestor de acessos', 'username' => 'gestor', 'password' => 'password12345', 'is_active' => true]);
         $accessManager->directPermissions()->attach(Permission::where('key', 'access.manage')->firstOrFail());
         $this->actingAs($accessManager);
-        $this->get('/modules')->assertOk()->assertSee('href="'.route('access.users').'"', false)
-            ->assertDontSee('href="'.route('sales.index').'"', false);
-        $this->get('/access/groups')->assertOk()->assertSee('Gestão de acessos')
+        $this->get('/dashboard')->assertOk()->assertSee('href="'.route('access.users').'"', false)
+            ->assertDontSee('href="'.route('sales.unit.index').'"', false)
+            ->assertDontSee('href="'.route('sales.wholesale.index').'"', false);
+        $this->get('/access/groups')->assertOk()->assertSee('GESTÃO DE ACESSOS')
             ->assertSee('href="'.route('access.users').'"', false)
-            ->assertDontSee('href="'.route('sales.index').'"', false);
+            ->assertDontSee('href="'.route('sales.unit.index').'"', false)
+            ->assertDontSee('href="'.route('sales.wholesale.index').'"', false);
         $this->get('/sales')->assertForbidden();
 
         $withoutAccess = User::create(['name' => 'Sem acesso', 'username' => 'semacesso', 'password' => 'password12345', 'is_active' => true]);
         $this->actingAs($withoutAccess);
-        $this->get('/modules')->assertOk()->assertSee('Sem acesso atribuído')->assertDontSee('Abrir módulo');
+        $this->get('/dashboard')->assertOk()->assertSee('Visão geral')->assertDontSee('Acesso rápido');
         $this->get('/sales')->assertForbidden();
     }
 
@@ -378,7 +486,7 @@ class CatalogAndAccessTest extends TestCase
         $this->artisan('db:seed')->assertSuccessful();
         $this->actingAs($this->owner());
 
-        $this->get('/modules')->assertOk()->assertDontSee('Processos Aduaneiros');
+        $this->get('/dashboard')->assertOk()->assertDontSee('Processos Aduaneiros');
         $this->get('/access/groups')->assertOk()->assertDontSee('Processos Aduaneiros');
         $this->get('/customs-processes')->assertNotFound();
         $this->post('/customs-processes', [])->assertNotFound();
@@ -427,8 +535,8 @@ class CatalogAndAccessTest extends TestCase
             'permissions' => [$profitPermission->id],
         ])->assertSessionHas('success');
         $this->actingAs($seller);
-        $this->get('/sales')->assertOk()->assertSee('margem')->assertSee('Margem');
-        $this->get('/dashboard')->assertOk()->assertSee('Margem de hoje')->assertSee('Lucro potencial do estoque');
+        $this->get('/sales')->assertOk()->assertDontSee('margem')->assertDontSee('Margem');
+        $this->get('/dashboard')->assertOk()->assertSee('Vendas de hoje')->assertDontSee('Vendas por tipo')->assertDontSee('Lucro potencial do estoque');
 
         $this->actingAs($owner);
         $this->patch(route('access.users.update', $seller), [

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Product;
 use App\Models\ProductSale;
 use App\Models\ProductStandStock;
+use App\Models\Location;
 use App\Models\StockDamageEvent;
 use App\Services\InventoryBalances;
 use App\Services\SalesMetrics;
@@ -17,13 +18,53 @@ class DashboardController extends Controller
     {
         $month = $request->validate(['month' => ['nullable', 'date_format:Y-m']])['month'] ?? now()->format('Y-m');
         $monthStart = CarbonImmutable::parse($month.'-01', config('app.timezone'));
+        $user = $request->user();
+        $assignedStand = $user->salesLocation?->kind === 'physical' && $user->salesLocation->is_sales_point
+            ? $user->salesLocation : null;
+        $assignedStandStocks = $assignedStand
+            ? ProductStandStock::with('product')->where('location_id', $assignedStand->id)
+                ->where(fn ($query) => $query->where('quantity', '>', 0)->orWhere('empty_quantity', '>', 0)->orWhere('damaged_quantity', '>', 0))
+                ->get()->sortBy(fn (ProductStandStock $stock) => $stock->product?->label)->values()
+            : collect();
+        $assignedStandAvailable = $assignedStandStocks->sum(fn (ProductStandStock $stock) => max(0, $stock->available_quantity));
+        $assignedStandEmpty = $assignedStandStocks->sum('empty_quantity');
+        $assignedStandDamaged = $assignedStandStocks->sum('damaged_quantity');
+        $canViewStandOverview = $user->salesLocation === null && collect([
+            'sales.unit.create', 'sales.wholesale.create', 'sales.closings.manage',
+            'sales.history.view', 'allocations.manage', 'products.manage',
+        ])->contains(fn (string $permission) => $user->hasPermission($permission));
+        $standOverview = collect();
+        if ($canViewStandOverview) {
+            $stands = Location::where('kind', 'physical')->where('is_sales_point', true)
+                ->where('is_active', true)->orderBy('name')->get();
+            $stocksByStand = ProductStandStock::with('product')->whereIn('location_id', $stands->pluck('id'))
+                ->get()->groupBy('location_id');
+            $standOverview = $stands->map(function (Location $stand) use ($stocksByStand) {
+                $stocks = $stocksByStand->get($stand->id, collect());
+                $available = $stocks->sum(fn (ProductStandStock $stock) => max(0, $stock->available_quantity));
+                $empty = $stocks->sum('empty_quantity');
+                $damaged = $stocks->sum('damaged_quantity');
+
+                return [
+                    'location' => $stand,
+                    'available' => $available,
+                    'empty' => $empty,
+                    'damaged' => $damaged,
+                    'total' => $available + $empty + $damaged,
+                    'stocks' => $stocks->filter(fn (ProductStandStock $stock) => $stock->quantity > 0 || $stock->empty_quantity > 0)
+                        ->sortBy(fn (ProductStandStock $stock) => $stock->product?->label)->values(),
+                ];
+            });
+        }
+        $canManageProducts = $user->hasPermission('products.manage');
         $canViewSalesHistory = $request->user()->hasPermission('sales.history.view');
         $topPurchased = $canViewSalesHistory ? $this->topPurchased($monthStart) : collect();
         $highestPurchased = $topPurchased->max('total') ?? 0;
-        $canViewSalesProfit = auth()->user()->canViewSalesProfit();
-        $products = Product::orderBy('brand')->orderBy('weight_kg')->get();
-        $standDamaged = ProductStandStock::selectRaw('product_id, SUM(damaged_quantity) as total')
-            ->groupBy('product_id')->pluck('total', 'product_id');
+        $canViewSalesProfit = $user->canViewSalesProfit();
+        $products = $canManageProducts ? Product::orderBy('brand')->orderBy('weight_kg')->get() : collect();
+        $standDamaged = $canManageProducts
+            ? ProductStandStock::selectRaw('product_id, SUM(damaged_quantity) as total')->groupBy('product_id')->pluck('total', 'product_id')
+            : collect();
         $rows = $products->map(function (Product $product) use ($canViewSalesProfit, $standDamaged, $balances) {
             $unitCostCents = (int) round((float) $product->purchase_price * 100);
             $canProjectProfit = $canViewSalesProfit && $product->isReadyForSale();
@@ -32,7 +73,8 @@ class DashboardController extends Controller
 
             return [
                 'product' => $product,
-                'available_quantity' => max(0, $product->quantity - $damaged),
+                'available_quantity' => $sellable,
+                'low_stock' => $product->minimum_stock !== null && $sellable <= $product->minimum_stock,
                 'investment_cents' => $unitCostCents * $product->quantity,
                 'damaged_quantity' => $damaged,
                 'damaged_investment_cents' => $unitCostCents * $damaged,
@@ -47,21 +89,32 @@ class DashboardController extends Controller
         })->sortByDesc('investment_cents')->values();
 
         $totalInvestmentCents = $rows->sum('investment_cents');
+        $warehouseFull = $products->sum(fn (Product $product) => $balances->centralPhysicalQuantity($product));
+        $warehouseEmpty = $products->sum(fn (Product $product) => $balances->centralEmptyQuantity($product));
+        $warehouseTotal = $warehouseFull + $warehouseEmpty;
         $damagedInvestmentCents = $rows->sum('damaged_investment_cents');
         $damagedUnits = $rows->sum('damaged_quantity');
         $resellerProfitCents = $rows->sum('reseller_profit_cents');
         $unitProfitCents = $rows->sum('unit_profit_cents');
-        $projectedUnits = $rows->sum(fn (array $row) => $row['reseller_profit_cents'] !== null ? $row['sellable_quantity'] : 0);
         $totalUnits = $rows->sum('available_quantity');
         $productCount = $products->count();
-        $productsWithStock = $rows->filter(fn (array $row) => $row['available_quantity'] > 0)->count();
+        $lowStockRows = $rows->filter(fn (array $row) => $row['low_stock'])->values();
         $unpricedCount = $products->filter(fn (Product $product) => $product->quantity > 0 && (float) $product->purchase_price <= 0)->count();
         $topRows = $rows->filter(fn (array $row) => $row['investment_cents'] > 0)->take(6);
         $highestInvestmentCents = $topRows->max('investment_cents') ?? 0;
-        $salesMetrics = auth()->user()->canRegisterSales() ? $salesMetrics->build(auth()->user()) : null;
-
+        $visibleSalesChannels = $canViewSalesHistory
+            ? ['wholesale', 'unit']
+            : array_values(array_filter([
+                $user->hasPermission('sales.wholesale.create') && $user->salesLocation ? 'wholesale' : null,
+                $user->hasPermission('sales.unit.create') && in_array($user->salesLocation?->kind, ['physical', 'warehouse'], true) ? 'unit' : null,
+            ]));
+        $salesMetrics = $visibleSalesChannels ? $salesMetrics->build($user) : null;
+        $dailySalesRevenueCents = $salesMetrics === null ? null
+            : collect($visibleSalesChannels)->sum(fn (string $channel) => $salesMetrics[$channel]['today_revenue_cents']);
+        $dailySalesQuantity = $salesMetrics === null ? null
+            : collect($visibleSalesChannels)->sum(fn (string $channel) => $salesMetrics[$channel]['today_quantity']);
         return view('dashboard.index', compact(
-            'rows', 'totalInvestmentCents', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'projectedUnits', 'totalUnits', 'productCount', 'productsWithStock', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'canViewSalesProfit', 'canViewSalesHistory', 'month', 'topPurchased', 'highestPurchased'
+            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'totalUnits', 'productCount', 'lowStockRows', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'standOverview'
         ));
     }
 

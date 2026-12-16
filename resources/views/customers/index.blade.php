@@ -22,11 +22,12 @@
 <section class="panel">
     <h2>Clientes registados</h2>
     <div class="tablewrap"><table>
-        <thead><tr><th>Cliente</th><th>Tipo</th><th>NUIT</th><th>Contactos</th><th>Endereço físico</th><th>Estado</th><th>Ações</th></tr></thead>
+        <thead><tr><th>Cliente</th><th>Tipo</th><th>NUIT</th><th>Desconto a grosso</th><th>Contactos</th><th>Endereço físico</th><th>Estado</th><th>Ações</th></tr></thead>
         <tbody>@forelse($customers as $customer)<tr>
             <td><strong>{{ $customer->name }}</strong></td>
             <td>{{ $customer->type === 'person' ? 'Pessoa' : 'Organização' }}</td>
             <td>{{ $customer->nuit ?: 'Por preencher' }}</td>
+            <td>{{ number_format($customer->wholesale_discount, 2, ',', '.') }} MT / botija</td>
             <td><div class="customer-contact-tags">@foreach($customer->contacts as $contact)<span><b>{{ ['email' => 'Email', 'phone' => 'Telefone', 'mobile' => 'Telemóvel'][$contact->type] ?? $contact->type }}:</b> {{ $contact->value }}</span>@endforeach</div></td>
             <td class="product-description">{{ $customer->physical_address }}</td>
             <td><span class="pill {{ $customer->is_active ? 'active-pill' : 'cancelled-pill' }}">{{ $customer->is_active ? 'Activo' : 'Inactivo' }}</span></td>
@@ -35,7 +36,7 @@
                     <button class="smallbtn {{ $customer->is_active ? 'danger' : '' }}" type="submit">{{ $customer->is_active ? 'Desactivar' : 'Activar' }}</button>
                 </form>
             </div></td>
-        </tr>@empty<tr><td colspan="7" class="muted">Ainda não há clientes registados.</td></tr>@endforelse</tbody>
+        </tr>@empty<tr><td colspan="8" class="muted">Ainda não há clientes registados.</td></tr>@endforelse</tbody>
     </table></div>
     @if($customers->hasPages())
         <nav class="history-pages" aria-label="Páginas de clientes">

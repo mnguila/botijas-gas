@@ -23,9 +23,13 @@ class SalesMetrics
         $query = ProductSale::whereNull('cancelled_at');
         if ($user && ! $user->is_super_admin && $user->salesLocation) {
             $point = $user->salesLocation;
-            $point->kind === 'vehicle'
-                ? $query->where('vehicle_location_id', $point->id)
-                : $query->where('location_id', $point->id);
+            if ($point->kind === 'vehicle') {
+                $query->where('vehicle_location_id', $point->id);
+            } else {
+                $query->where(fn ($sales) => $sales->where('location_id', $point->id)
+                    ->orWhere(fn ($wholesale) => $wholesale->where('channel', 'wholesale')
+                        ->where('created_by_user_id', $user->id)));
+            }
         }
         foreach ($query->cursor() as $sale) {
             $priceCents = (int) round((float) $sale->unit_price * 100);
@@ -49,7 +53,9 @@ class SalesMetrics
             $point = $user->salesLocation;
             $refunds->whereHas('saleItem', fn ($items) => $point->kind === 'vehicle'
                 ? $items->where('vehicle_location_id', $point->id)
-                : $items->where('location_id', $point->id));
+                : $items->where(fn ($sales) => $sales->where('location_id', $point->id)
+                    ->orWhere(fn ($wholesale) => $wholesale->where('channel', 'wholesale')
+                        ->where('created_by_user_id', $user->id))));
         }
         foreach ($refunds->cursor() as $event) {
             $sale = $event->saleItem;

@@ -19,7 +19,7 @@
             <fieldset class="permission-list"><legend>Grupos</legend>@foreach($groups as $group)
                 <label class="check"><input type="checkbox" name="groups[]" value="{{ $group->id }}" @checked(in_array($group->id, old('groups', $user->groups->pluck('id')->all())))>{{ $group->name }}</label>
             @endforeach</fieldset>
-            <h3>Permissões individuais</h3><p class="muted">As opções estão organizadas por módulo. A margem de lucro é sempre atribuída individualmente.</p>
+            <h3>Permissões individuais</h3><p class="muted">As opções estão organizadas por área. A margem de lucro é sempre atribuída individualmente.</p>
             @include('access.permission-fields', ['selectedPermissionIds' => old('permissions', $user->directPermissions->pluck('id')->all())])
         @endif
         <div class="form-actions"><button type="submit">Guardar utilizador</button><a href="{{ route('access.users') }}">Cancelar</a></div>

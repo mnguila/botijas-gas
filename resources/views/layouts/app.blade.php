@@ -8,12 +8,6 @@
     <link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
 </head>
 <body class="app-body">
-@php
-    $moduleDefinitions = collect(config('modules'));
-    $currentModule = $moduleDefinitions->first(fn ($module) => collect($module['menu'])
-        ->flatMap(fn ($group) => $group['items'])
-        ->contains(fn ($item) => request()->routeIs($item['active'])));
-@endphp
 <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Z"/><path d="m3 7 9 4 9-4M12 11v10"/></symbol>
@@ -26,19 +20,20 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4Z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M14 16l4-4-4-4M8 12h10"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 9h18c0-1-3-2-3-9ZM10 21h4"/></symbol>
     <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22c-5 0-8-3.4-8-7.6 0-3.3 2-5.9 4.7-8.5-.1 3 1.6 4.3 1.6 4.3C11 6.8 13.5 4.2 15 2c.4 3.8 5 6.7 5 12.4 0 4.2-3 7.6-8 7.6Z"/></symbol>
 </svg>
 <div class="app-shell">
     <aside class="sidebar" id="app-sidebar" aria-label="Menu principal">
-        <a class="brand" href="{{ route('modules.index') }}" aria-label="Botija POS · módulos"><span class="brand-mark"><svg><use href="#i-flame"/></svg></span><span class="brand-copy"><strong>botija<span>POS</span></strong><small>Gestão de gás</small></span></a>
-        <a class="module-picker {{ request()->routeIs('modules.*') ? 'active' : '' }}" href="{{ route('modules.index') }}" @if(request()->routeIs('modules.*')) aria-current="page" @endif>
-            <span class="module-picker-icon"><svg><use href="#{{ $currentModule['icon'] ?? 'i-grid' }}"/></svg></span>
-            <span class="module-picker-copy"><small>{{ $currentModule ? 'MÓDULO ATIVO' : 'ÁREAS DE TRABALHO' }}</small><strong>{{ $currentModule['name'] ?? 'Escolher módulo' }}</strong></span>
-            <span class="module-picker-arrow" aria-hidden="true">⌄</span>
-        </a>
+        <a class="brand" href="{{ route('dashboard.index') }}" aria-label="Botija POS · dashboard"><span class="brand-mark"><svg><use href="#i-flame"/></svg></span><span class="brand-copy"><strong>botija<span>POS</span></strong><small>Mapulanguanhane</small></span></a>
         <nav class="nav" aria-label="Navegação principal">
-            @foreach($currentModule['menu'] ?? [] as $group)
-                @php($visibleItems = collect($group['items'])->filter(fn ($item) => collect($item['permissions'] ?? [$item['permission']])->contains(fn ($permission) => auth()->user()->hasPermission($permission))))
+            @foreach(config('navigation') as $group)
+                @php
+                    $visibleItems = collect($group['items'])->filter(function ($item) {
+                        $keys = $item['permissions'] ?? (isset($item['permission']) ? [$item['permission']] : []);
+                        return $keys === [] || collect($keys)->contains(fn ($permission) => auth()->user()->hasPermission($permission));
+                    });
+                @endphp
                 @if($visibleItems->isNotEmpty())
                     <span class="nav-caption">{{ $group['label'] }}</span>
                     @foreach($visibleItems as $item)
@@ -54,8 +49,40 @@
     <button class="sidebar-scrim" type="button" data-sidebar-scrim aria-label="Fechar menu"></button>
     <div class="main-area">
         <header class="topbar">
-            <div class="topbar-left"><button class="menu-toggle" type="button" data-menu-toggle aria-label="Abrir menu" aria-controls="app-sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button><div class="topbar-heading"><span>BOTIJA POS <span class="topbar-separator">/</span> @if($currentModule) {{ $currentModule['name'] }} <span class="topbar-separator">/</span> @endif @yield('title')</span><strong>@yield('title')</strong></div></div>
-            <div class="topbar-right"><span class="topbar-date">{{ now()->format('d/m/Y') }}</span><a class="topbar-user" href="{{ route('profile.show') }}" title="Ver meu perfil"><span class="user-avatar">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span><span class="user-details"><strong>{{ auth()->user()->name }}</strong><small>{{ auth()->user()->salesLocation?->name ?? (auth()->user()->is_super_admin ? 'Administrador' : 'Equipa') }}</small></span></a><form class="logout-form" method="post" action="{{ route('logout') }}">@csrf<button type="submit" title="Terminar sessão" aria-label="Sair"><svg><use href="#i-exit"/></svg></button></form></div>
+            <div class="topbar-left"><button class="menu-toggle" type="button" data-menu-toggle aria-label="Abrir menu" aria-controls="app-sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button><div class="topbar-heading"><span>BOTIJA POS <span class="topbar-separator">/</span> @yield('title')</span><strong>@yield('title')</strong></div></div>
+            <div class="topbar-right"><span class="topbar-date">{{ now()->format('d/m/Y') }}</span>
+                @if($canViewDamageNotifications || $canViewDebtNotifications)
+                    <details class="topbar-notifications" data-notifications>
+                        <summary aria-label="{{ $notificationLabel }}" title="Notificações">
+                            <svg aria-hidden="true"><use href="#i-bell"/></svg>
+                            @if($notificationTotal > 0)<span class="notification-badge">{{ $notificationTotal > 99 ? '99+' : $notificationTotal }}</span>@endif
+                        </summary>
+                        <div class="notification-popover">
+                            <strong>Notificações</strong>
+                            @if($pendingDamageTotal > 0)
+                                <h3>Botijas avariadas</h3>
+                                <p><b>{{ number_format($pendingDamageTotal, 0, ',', '.') }}</b> {{ $pendingDamageTotal === 1 ? 'botija avariada aguarda' : 'botijas avariadas aguardam' }} reposição do fornecedor.</p>
+                                <ul>@foreach($pendingDamageProducts as $product)
+                                    <li><span>{{ $product->label }}</span><strong>{{ number_format($product->damaged_quantity, 0, ',', '.') }}</strong></li>
+                                @endforeach</ul>
+                                <a href="{{ route('damages.index') }}">Ver botijas avariadas</a>
+                            @elseif($canViewDamageNotifications && $pendingStandDebtTotal === 0)
+                                <p>Não há botijas avariadas pendentes de reposição.</p>
+                            @endif
+                            @if($pendingStandDebtTotal > 0)
+                                <h3>Botijas em dívida nas bancas</h3>
+                                <p><b>{{ number_format($pendingStandDebtTotal, 0, ',', '.') }}</b> {{ $pendingStandDebtTotal === 1 ? 'botija continua' : 'botijas continuam' }} por regularizar.</p>
+                                <ul>@foreach($pendingStandDebts as $debt)
+                                    <li><span>{{ $debt->location?->name ?? 'Banca removida' }} · {{ $debt->product?->label ?? 'Produto removido' }}</span><strong>{{ number_format($debt->debt_quantity, 0, ',', '.') }}</strong></li>
+                                @endforeach</ul>
+                                <a href="{{ route('daily-closings.index') }}">Ver fechos das bancas</a>
+                            @elseif($canViewDebtNotifications && $pendingDamageTotal === 0 && !$canViewDamageNotifications)
+                                <p>Não há botijas em dívida nas bancas.</p>
+                            @endif
+                        </div>
+                    </details>
+                @endif
+                <a class="topbar-user" href="{{ route('profile.show') }}" title="Ver meu perfil"><span class="user-avatar">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span><span class="user-details"><strong>{{ auth()->user()->name }}</strong><small>{{ auth()->user()->salesLocation?->name ?? (auth()->user()->is_super_admin ? 'Administrador' : 'Equipa') }}</small></span></a><form class="logout-form" method="post" action="{{ route('logout') }}">@csrf<button type="submit" title="Terminar sessão" aria-label="Sair"><svg><use href="#i-exit"/></svg></button></form></div>
         </header>
         <main class="wrap" id="main-content">
             @if(session('success'))<div class="alert" role="status"><span class="alert-symbol">✓</span><span>{{ session('success') }}</span></div>@endif
@@ -71,6 +98,9 @@ function closeSidebar() { document.body.classList.remove('sidebar-open'); menuTo
 menuToggle?.addEventListener('click', () => { const open = document.body.classList.toggle('sidebar-open'); menuToggle.setAttribute('aria-expanded', String(open)); });
 sidebarScrim?.addEventListener('click', closeSidebar);
 document.addEventListener('keydown', event => { if (event.key === 'Escape') closeSidebar(); });
+const notifications = document.querySelector('[data-notifications]');
+document.addEventListener('click', event => { if (notifications?.open && !notifications.contains(event.target)) notifications.open = false; });
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && notifications?.open) notifications.open = false; });
 </script>
 @stack('scripts')
 </body>

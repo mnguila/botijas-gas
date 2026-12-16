@@ -3,7 +3,7 @@
 @section('content')
 <span class="section-eyebrow">Vendas de botijas</span>
 <h2 class="page-title">Atribuir postos de venda</h2>
-<p class="page-subtitle">Associe cada vendedor a uma banca ou local físico. O registo de utilizadores e as permissões são geridos em Gestão de acessos.</p>
+<p class="page-subtitle">Associe cada vendedor a uma banca ou ao armazém central. O registo de utilizadores e as permissões são geridos em Gestão de acessos.</p>
 <section class="panel">
     <h2>Utilizadores de vendas</h2>
     <div class="tablewrap"><table>

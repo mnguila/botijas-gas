@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Models\Product;
+use App\Models\ProductStandStock;
+use Illuminate\Support\Facades\View;
+use Illuminate\View\View as BladeView;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +23,37 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        View::composer('layouts.app', function (BladeView $view): void {
+            $canViewDamageNotifications = auth()->user()?->hasPermission('damages.central.manage') ?? false;
+            $pendingDamageProducts = $canViewDamageNotifications
+                ? Product::where('damaged_quantity', '>', 0)->orderBy('brand')->orderBy('weight_kg')
+                    ->get(['id', 'brand', 'weight_kg', 'damaged_quantity'])
+                : collect();
+            $canViewDebtNotifications = auth()->user()?->hasPermission('sales.closings.manage') ?? false;
+            $pendingStandDebts = collect();
+            if ($canViewDebtNotifications) {
+                $query = ProductStandStock::with(['product', 'location'])->where('debt_quantity', '>', 0);
+                if (! auth()->user()->is_super_admin && auth()->user()->sales_location_id) {
+                    $query->where('location_id', auth()->user()->sales_location_id);
+                }
+                $pendingStandDebts = $query->orderBy('location_id')->orderBy('product_id')->get();
+            }
+            $damageTotal = $pendingDamageProducts->sum('damaged_quantity');
+            $debtTotal = $pendingStandDebts->sum('debt_quantity');
+            $notificationParts = [];
+            if ($damageTotal > 0) $notificationParts[] = $damageTotal.' '.($damageTotal === 1 ? 'botija avariada aguarda' : 'botijas avariadas aguardam').' reposição';
+            if ($debtTotal > 0) $notificationParts[] = $debtTotal.' '.($debtTotal === 1 ? 'botija em dívida na banca' : 'botijas em dívida nas bancas');
+
+            $view->with([
+                'canViewDamageNotifications' => $canViewDamageNotifications,
+                'canViewDebtNotifications' => $canViewDebtNotifications,
+                'pendingDamageProducts' => $pendingDamageProducts,
+                'pendingDamageTotal' => $damageTotal,
+                'pendingStandDebts' => $pendingStandDebts,
+                'pendingStandDebtTotal' => $debtTotal,
+                'notificationTotal' => $damageTotal + $debtTotal,
+                'notificationLabel' => 'Notificações'.($notificationParts ? ': '.implode(' · ', $notificationParts) : ''),
+            ]);
+        });
     }
 }

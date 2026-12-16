@@ -2,12 +2,11 @@
 
 use App\Http\Controllers\AccessController;
 use App\Http\Controllers\AllocationController;
-use App\Http\Controllers\AllocationRequestController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\ModuleController;
+use App\Http\Controllers\DailyStandClosureController;
 use App\Http\Controllers\OperationalExpenseController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SalesController;
@@ -23,13 +22,14 @@ Route::middleware('guest')->group(function () {
 Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
-    Route::get('/modules', [ModuleController::class, 'index'])->name('modules.index');
+    Route::redirect('/modules', '/dashboard');
     Route::patch('/profile/password', [ProfileController::class, 'updatePassword'])->middleware('throttle:5,1')->name('profile.password.update');
     Route::view('/no-access', 'access.none')->name('access.none');
-    Route::redirect('/', '/modules')->name('home');
+    Route::redirect('/', '/dashboard')->name('home');
+
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard.index');
 
     Route::middleware('permission:products.manage')->group(function () {
-        Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard.index');
         Route::get('/products', [CatalogController::class, 'products'])->name('products.index');
         Route::post('/products', [CatalogController::class, 'storeProduct'])->name('products.store');
         Route::get('/products/{product}/edit', [CatalogController::class, 'editProduct'])->name('products.edit');
@@ -47,19 +47,13 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::middleware('permission:allocations.manage')->group(function () {
         Route::get('/allocations', [AllocationController::class, 'index'])->name('allocations.index');
         Route::post('/allocations', [AllocationController::class, 'store'])->name('allocations.store');
+        Route::patch('/allocations/{allocation}', [AllocationController::class, 'update'])->name('allocations.update');
+        Route::post('/allocations/{allocation}/cancel', [AllocationController::class, 'cancel'])->name('allocations.cancel');
     });
-    Route::get('/damages', [StockDamageController::class, 'index'])->name('damages.index');
-    Route::post('/damages', [StockDamageController::class, 'store'])->name('damages.store');
-    Route::post('/damages/replacements', [StockDamageController::class, 'replace'])
-        ->middleware('permission:products.manage')->name('damages.replacements.store');
-    Route::get('/allocation-requests', [AllocationRequestController::class, 'index'])->name('allocation-requests.index');
-    Route::post('/allocation-requests', [AllocationRequestController::class, 'store'])->middleware('permission:allocations.request')->name('allocation-requests.store');
-    Route::post('/allocation-requests/{allocationRequest}/approve', [AllocationRequestController::class, 'approve'])->middleware('permission:allocations.approve')->name('allocation-requests.approve');
-    Route::post('/allocation-requests/{allocationRequest}/reject', [AllocationRequestController::class, 'reject'])->middleware('permission:allocations.approve')->name('allocation-requests.reject');
-    Route::post('/allocation-requests/{allocationRequest}/dispatch', [AllocationRequestController::class, 'dispatch'])->middleware('permission:allocations.dispatch')->name('allocation-requests.dispatch');
-    Route::get('/allocation-requests/{allocationRequest}/guide', [AllocationRequestController::class, 'guide'])->name('allocation-requests.guide');
-    Route::post('/allocation-requests/{allocationRequest}/receive', [AllocationRequestController::class, 'receive'])->middleware('permission:allocations.receive')->name('allocation-requests.receive');
-    Route::get('/allocation-requests/{allocationRequest}/driver-document', [AllocationRequestController::class, 'driverDocument'])->name('allocation-requests.driver-document');
+    Route::get('/damages', [StockDamageController::class, 'index'])->middleware('permission:damages.central.manage')->name('damages.index');
+    Route::post('/damages', [StockDamageController::class, 'store'])->middleware('permission:damages.central.manage')->name('damages.store');
+    Route::post('/damages/{damage}/replacements', [StockDamageController::class, 'replace'])->whereNumber('damage')->middleware('permission:damages.central.manage')->name('damages.replace');
+    Route::post('/damages/{damage}/cancel', [StockDamageController::class, 'cancel'])->whereNumber('damage')->middleware('permission:damages.central.manage')->name('damages.cancel');
     Route::get('/expenses', [OperationalExpenseController::class, 'index'])->name('expenses.index');
     Route::post('/expenses', [OperationalExpenseController::class, 'store'])->middleware('permission:expenses.create')->name('expenses.store');
     Route::post('/expenses/{expense}/approve', [OperationalExpenseController::class, 'approve'])->middleware('permission:expenses.approve')->name('expenses.approve');
@@ -68,11 +62,19 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/expenses/{expense}/receipt', [OperationalExpenseController::class, 'receipt'])->name('expenses.receipt');
     Route::middleware('permission:sales.wholesale.create,sales.unit.create')->group(function () {
         Route::get('/sales', [SalesController::class, 'index'])->name('sales.index');
+        Route::get('/sales/unit', [SalesController::class, 'index'])->middleware('permission:sales.unit.create')->name('sales.unit.index');
+        Route::get('/sales/wholesale', [SalesController::class, 'index'])->middleware('permission:sales.wholesale.create')->name('sales.wholesale.index');
         Route::post('/sales/wholesale', [SalesController::class, 'wholesale'])->middleware('permission:sales.wholesale.create')->name('sales.wholesale');
         Route::post('/sales/unit', [SalesController::class, 'unit'])->middleware('permission:sales.unit.create')->name('sales.unit');
         Route::post('/sales/{sale}/return', [SalesController::class, 'returnDamaged'])->name('sales.return');
+        Route::get('/sales/{sale}/cancel', [SalesController::class, 'confirmCancel'])->name('sales.cancel.confirm');
         Route::post('/sales/{sale}/cancel', [SalesController::class, 'cancel'])->name('sales.cancel');
         Route::get('/sales/{sale}/delivery-guide', [SalesController::class, 'deliveryGuide'])->middleware('permission:sales.wholesale.create')->name('sales.delivery-guide');
+    });
+    Route::middleware('permission:sales.closings.manage')->group(function () {
+        Route::get('/daily-closings', [DailyStandClosureController::class, 'index'])->name('daily-closings.index');
+        Route::post('/daily-closings', [DailyStandClosureController::class, 'store'])->name('daily-closings.store');
+        Route::post('/daily-closings/{closure}/cancel', [DailyStandClosureController::class, 'cancel'])->name('daily-closings.cancel');
     });
     Route::get('/sales/history', [SalesController::class, 'history'])->middleware('permission:sales.history.view')->name('sales.history');
     Route::get('/sales/history/pdf', [SalesController::class, 'historyPdf'])->middleware('permission:sales.history.view')->name('sales.history.pdf');

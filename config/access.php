@@ -2,39 +2,46 @@
 
 return [
     'permissions' => [
-        'products.manage' => 'Gerir produtos e dashboard',
+        'products.manage' => 'Gerir produtos e estoque',
         'locations.manage' => 'Gerir locais de venda',
         'allocations.manage' => 'Alocar botijas às bancas',
-        'allocations.request' => 'Solicitar botijas para a banca',
-        'allocations.approve' => 'Aprovar pedidos de botijas',
-        'allocations.dispatch' => 'Registar saída e gerar guia de estoque',
-        'allocations.receive' => 'Confirmar entrega na banca com comprovativo',
         'sales.wholesale.create' => 'Registar vendas a grosso',
         'sales.unit.create' => 'Registar vendas por unidade',
+        'sales.closings.manage' => 'Registar e corrigir fecho diário das bancas',
         'sales.profit.view' => 'Ver margem de lucro das vendas',
         'sales.history.view' => 'Consultar histórico geral de vendas',
         'sales.points.assign' => 'Atribuir postos de venda a utilizadores',
+        'damages.central.manage' => 'Registar e consultar avarias no armazém central',
         'expenses.create' => 'Registar despesas operacionais',
         'expenses.approve' => 'Aprovar, rejeitar e anular despesas operacionais',
         'expenses.view' => 'Consultar despesas operacionais e relatórios',
         'customers.manage' => 'Gerir clientes',
         'access.manage' => 'Gerir utilizadores e grupos',
-        'access.grant.botijas' => 'Atribuir acessos do módulo Vendas de botijas',
-        'access.grant.clientes' => 'Atribuir acessos do módulo Gestão de Clientes',
-        'access.grant.acessos' => 'Atribuir acessos do módulo Gestão de acessos',
+        'access.grant.botijas' => 'Atribuir acessos da área Vendas de botijas',
+        'access.grant.clientes' => 'Atribuir acessos da área Gestão de Clientes',
+        'access.grant.acessos' => 'Atribuir acessos da área Gestão de acessos',
     ],
-    'modules' => [
+    'areas' => [
         'botijas' => [
             'name' => 'Vendas de botijas', 'grant' => 'access.grant.botijas',
-            'permissions' => ['products.manage', 'locations.manage', 'allocations.manage', 'allocations.request', 'allocations.approve', 'allocations.dispatch', 'allocations.receive', 'sales.wholesale.create', 'sales.unit.create', 'sales.profit.view', 'sales.history.view', 'sales.points.assign', 'expenses.create', 'expenses.approve', 'expenses.view'],
+            'sections' => [
+                'Vendas' => ['sales.wholesale.create', 'sales.unit.create'],
+                'Fecho diário das bancas' => ['sales.closings.manage'],
+                'Histórico e resultados' => ['sales.history.view', 'sales.profit.view'],
+                'Produtos e locais' => ['products.manage', 'locations.manage'],
+                'Alocações' => ['allocations.manage'],
+                'Botijas avariadas' => ['damages.central.manage'],
+                'Despesas operacionais' => ['expenses.create', 'expenses.approve', 'expenses.view'],
+                'Postos de venda' => ['sales.points.assign'],
+            ],
         ],
         'clientes' => [
             'name' => 'Gestão de Clientes', 'grant' => 'access.grant.clientes',
-            'permissions' => ['customers.manage'],
+            'sections' => ['Clientes' => ['customers.manage']],
         ],
         'acessos' => [
             'name' => 'Gestão de acessos', 'grant' => 'access.grant.acessos',
-            'permissions' => ['access.manage'],
+            'sections' => ['Utilizadores e grupos' => ['access.manage']],
         ],
     ],
 ];

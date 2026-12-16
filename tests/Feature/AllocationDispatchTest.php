@@ -1,0 +1,167 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AllocationDispatch;
+use App\Models\DailyStandClosure;
+use App\Models\Location;
+use App\Models\Product;
+use App\Models\ProductAllocation;
+use App\Models\ProductStandStock;
+use App\Models\User;
+use App\Services\InventoryBalances;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class AllocationDispatchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function owner(): User
+    {
+        $user = User::create(['name' => 'Administrador', 'username' => 'admin',
+            'password' => 'password12345', 'is_active' => true]);
+        $user->forceFill(['is_super_admin' => true])->save();
+
+        return $user;
+    }
+
+    public function test_one_truck_trip_allocates_multiple_products_to_multiple_stands(): void
+    {
+        $this->actingAs($this->owner());
+        $first = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $second = Product::create(['brand' => 'Galp', 'weight_kg' => 6, 'quantity' => 5,
+            'purchase_price' => 80, 'reseller_price' => 100, 'unit_price' => 120]);
+        $north = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        $south = Location::create(['name' => 'Banca Sul', 'kind' => 'physical', 'is_sales_point' => true]);
+
+        $this->get('/allocations')->assertOk()->assertSee('Matrícula do camião')
+            ->assertSee('Adicionar outra banca')->assertSee('Distribuição por banca');
+        $this->post('/allocations', [
+            'truck_plate' => ' abc-123-mp ', 'driver_name' => ' João Silva ', 'note' => 'Rota da manhã',
+            'lines' => [
+                ['product_id' => $first->id, 'location_id' => $north->id, 'quantity' => 3],
+                ['product_id' => $first->id, 'location_id' => $south->id, 'quantity' => 2],
+                ['product_id' => $second->id, 'location_id' => $south->id, 'quantity' => 1],
+            ],
+        ])->assertSessionHas('success');
+
+        $dispatch = AllocationDispatch::firstOrFail();
+        $this->assertSame('ABC-123-MP', $dispatch->truck_plate);
+        $this->assertSame('João Silva', $dispatch->driver_name);
+        $this->assertSame(3, $dispatch->allocations()->count());
+        $this->assertSame(3, ProductAllocation::where('allocation_dispatch_id', $dispatch->id)->count());
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $first->id, 'location_id' => $north->id, 'quantity' => 3]);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $first->id, 'location_id' => $south->id, 'quantity' => 2]);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $second->id, 'location_id' => $south->id, 'quantity' => 1]);
+        $this->assertSame(5, app(InventoryBalances::class)->centralQuantity($first->fresh()));
+        $this->get('/daily-closings')->assertViewHas('closingStands', fn ($rows) =>
+            $rows->firstWhere('stand.id', $north->id)['sent'][$first->id] === 3
+            && $rows->firstWhere('stand.id', $south->id)['sent'][$first->id] === 2
+            && $rows->firstWhere('stand.id', $south->id)['sent'][$second->id] === 1);
+        $this->get('/allocations')->assertOk()->assertSee('ABC-123-MP')->assertSee('João Silva')
+            ->assertSee('id="allocation-edit-dialog"', false)->assertSee('id="allocation-cancel-dialog"', false)
+            ->assertSee('data-allocation-edit-open', false)->assertSee('data-allocation-cancel-open', false);
+    }
+
+    public function test_grouped_form_allocates_several_products_per_stand_and_rejects_duplicate_stands(): void
+    {
+        $this->actingAs($this->owner());
+        $first = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $second = Product::create(['brand' => 'Galp', 'weight_kg' => 6, 'quantity' => 5,
+            'purchase_price' => 80, 'reseller_price' => 100, 'unit_price' => 120]);
+        $north = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        $south = Location::create(['name' => 'Banca Sul', 'kind' => 'physical', 'is_sales_point' => true]);
+
+        $trip = ['truck_plate' => 'ABC-123-MP', 'driver_name' => 'João', 'stand_allocations' => [
+            ['location_id' => $north->id, 'quantities' => [$first->id => 3, $second->id => 2]],
+            ['location_id' => $south->id, 'quantities' => [$first->id => 2, $second->id => '']],
+        ]];
+        $this->post('/allocations', $trip)->assertSessionHas('success');
+        $this->assertSame(3, ProductAllocation::count());
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $second->id, 'location_id' => $north->id, 'quantity' => 2]);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $first->id, 'location_id' => $south->id, 'quantity' => 2]);
+
+        $trip['stand_allocations'][1]['location_id'] = $north->id;
+        $this->post('/allocations', $trip)->assertSessionHasErrors('stand_allocations.1.location_id');
+        $this->assertSame(3, ProductAllocation::count());
+    }
+
+    public function test_trip_requires_truck_and_rolls_back_when_combined_quantity_exceeds_stock(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $north = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        $south = Location::create(['name' => 'Banca Sul', 'kind' => 'physical', 'is_sales_point' => true]);
+        $lines = [
+            ['product_id' => $product->id, 'location_id' => $north->id, 'quantity' => 3],
+            ['product_id' => $product->id, 'location_id' => $south->id, 'quantity' => 3],
+        ];
+        $this->post('/allocations', ['lines' => $lines])->assertSessionHasErrors(['truck_plate', 'driver_name']);
+        $this->post('/allocations', ['truck_plate' => 'ABC-123-MP', 'driver_name' => 'João', 'lines' => $lines])
+            ->assertSessionHasErrors('lines');
+        $this->assertSame(0, AllocationDispatch::count());
+        $this->assertSame(0, ProductAllocation::count());
+        $this->assertSame(0, ProductStandStock::count());
+    }
+
+    public function test_allocation_can_be_corrected_and_cancelled_without_losing_history(): void
+    {
+        $owner = $this->owner();
+        $this->actingAs($owner);
+        $first = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $second = Product::create(['brand' => 'Galp', 'weight_kg' => 6, 'quantity' => 7,
+            'purchase_price' => 80, 'reseller_price' => 100, 'unit_price' => 120]);
+        $north = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        $south = Location::create(['name' => 'Banca Sul', 'kind' => 'physical', 'is_sales_point' => true]);
+        $this->post('/allocations', ['product_id' => $first->id, 'location_id' => $north->id, 'quantity' => 4])
+            ->assertSessionHas('success');
+        $allocation = ProductAllocation::firstOrFail();
+
+        $this->patch("/allocations/{$allocation->id}", [
+            'product_id' => $second->id, 'location_id' => $south->id,
+            'quantity' => 3, 'reason' => 'Produto e banca trocados no registo',
+        ])->assertSessionHas('success');
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $first->id, 'location_id' => $north->id, 'quantity' => 0]);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $second->id, 'location_id' => $south->id, 'quantity' => 3]);
+        $this->assertSame(10, app(InventoryBalances::class)->centralQuantity($first->fresh()));
+        $this->assertSame(4, app(InventoryBalances::class)->centralQuantity($second->fresh()));
+        $this->assertDatabaseHas('product_allocation_revisions', [
+            'product_allocation_id' => $allocation->id, 'old_quantity' => 4, 'new_quantity' => 3,
+            'old_product_id' => $first->id, 'new_product_id' => $second->id,
+        ]);
+        $this->post("/allocations/{$allocation->id}/cancel", [])->assertSessionHasErrors('cancellation_reason');
+        $this->post("/allocations/{$allocation->id}/cancel", ['cancellation_reason' => 'Entrega não realizada'])
+            ->assertSessionHas('success');
+        $this->assertDatabaseHas('product_allocations', ['id' => $allocation->id, 'quantity' => 3, 'cancellation_reason' => 'Entrega não realizada']);
+        $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $second->id, 'location_id' => $south->id, 'quantity' => 0]);
+        $this->assertSame(7, app(InventoryBalances::class)->centralQuantity($second->fresh()));
+        $this->post("/allocations/{$allocation->id}/cancel", ['cancellation_reason' => 'Outra vez'])->assertStatus(409);
+        $this->get('/daily-closings')->assertViewHas('closingStands', fn ($rows) => $rows->isEmpty());
+        $this->get('/allocations')->assertSee('Entrega não realizada')->assertSee('Produto e banca trocados no registo');
+    }
+
+    public function test_allocation_cannot_be_changed_after_stand_closure(): void
+    {
+        $owner = $this->owner();
+        $this->actingAs($owner);
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 3])
+            ->assertSessionHas('success');
+        $allocation = ProductAllocation::firstOrFail();
+        DailyStandClosure::create(['location_id' => $stand->id, 'business_date' => today(), 'created_by_user_id' => $owner->id]);
+
+        $this->post("/allocations/{$allocation->id}/cancel", ['cancellation_reason' => 'Erro'])->assertSessionHasErrors('quantity');
+        $this->patch("/allocations/{$allocation->id}", [
+            'product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2, 'reason' => 'Erro',
+        ])->assertSessionHasErrors('quantity');
+        $this->assertSame(3, $allocation->fresh()->quantity);
+        $this->assertSame(3, ProductStandStock::firstOrFail()->quantity);
+    }
+}

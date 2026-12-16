@@ -19,12 +19,19 @@ class CatalogController extends Controller
         $products = Product::withExists('stockEntries')->orderBy('brand')->orderBy('weight_kg')->get();
         $standDamaged = ProductStandStock::selectRaw('product_id, SUM(damaged_quantity) as total')
             ->groupBy('product_id')->pluck('total', 'product_id');
+        $warehouseFull = $products->sum(fn (Product $product) => $balances->centralPhysicalQuantity($product));
+        $warehouseEmpty = $products->sum(fn (Product $product) => $balances->centralEmptyQuantity($product));
+        $warehouseDamaged = $products->sum('damaged_quantity');
         return view('catalog.products', [
             'products' => $products,
             'centralAvailable' => $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralQuantity($product)]),
+            'centralEmpty' => $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralEmptyQuantity($product)]),
             'damagedTotals' => $products->mapWithKeys(fn (Product $product) => [$product->id => $product->damaged_quantity + (int) ($standDamaged[$product->id] ?? 0)]),
             'archivedProducts' => Product::onlyTrashed()->orderByDesc('deleted_at')->get(),
             'stockEntries' => ProductStockEntry::with(['product', 'createdBy'])->latest('id')->paginate(50),
+            'warehouseFull' => $warehouseFull,
+            'warehouseEmpty' => $warehouseEmpty,
+            'warehouseDamaged' => $warehouseDamaged,
         ]);
     }
 
@@ -34,30 +41,40 @@ class CatalogController extends Controller
             'brand' => ['required', 'string', 'max:100'],
             'weight_kg' => ['required', 'integer', 'min:1', 'max:999'],
             'description' => ['nullable', 'string', 'max:1000'],
-            'quantity' => ['required', 'integer', 'min:0', 'max:1000000000'],
+            'full_quantity' => ['required_without:quantity', 'integer', 'min:0', 'max:1000000000'],
+            'empty_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'quantity' => ['required_without:full_quantity', 'integer', 'min:0', 'max:1000000000'],
+            'has_gas' => ['prohibited'],
+            'minimum_stock' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
             'damaged_quantity' => ['prohibited'],
             'purchase_price' => ['required', 'numeric', 'min:0'],
             'reseller_price' => ['nullable', 'numeric', 'min:0'],
             'unit_price' => ['nullable', 'numeric', 'min:0'],
+            'unit_no_exchange_price' => ['nullable', 'numeric', 'min:0'],
+            'empty_unit_price' => ['prohibited'],
         ]);
-        $existing = Product::withTrashed()->where('brand', $data['brand'])->where('weight_kg', $data['weight_kg'])->first();
-        if ($existing) {
-            throw ValidationException::withMessages(['brand' => $existing->trashed()
-                ? 'Esta marca e peso estão no histórico. Restaure o produto em vez de criar outro.'
-                : 'Esta marca e peso já estão cadastrados.']);
+        $fullQuantity = (int) ($data['full_quantity'] ?? $data['quantity'] ?? 0);
+        $emptyQuantity = (int) ($data['empty_quantity'] ?? 0);
+        if (Product::withTrashed()->where('brand', $data['brand'])->where('weight_kg', $data['weight_kg'])->exists()) {
+            throw ValidationException::withMessages(['brand' => 'Esta marca e peso já estão registados, ativos ou no histórico. Edite os produtos existentes.']);
         }
-        DB::transaction(function () use ($data, $request) {
-            $initialQuantity = (int) $data['quantity'];
+
+        DB::transaction(function () use ($data, $request, $fullQuantity, $emptyQuantity) {
             $product = Product::create([
-                ...$data, 'quantity' => 0, 'damaged_quantity' => 0,
+                'brand' => $data['brand'], 'weight_kg' => $data['weight_kg'],
+                'description' => $data['description'] ?? null,
+                'quantity' => 0, 'empty_quantity' => 0, 'damaged_quantity' => 0,
+                'minimum_stock' => $data['minimum_stock'] ?? null,
+                'purchase_price' => $data['purchase_price'],
                 'reseller_price' => $data['reseller_price'] ?? 0,
                 'unit_price' => $data['unit_price'] ?? 0,
+                'unit_no_exchange_price' => $data['unit_no_exchange_price'] ?? 0,
             ]);
-            if ($initialQuantity > 0) {
-                $this->recordStockEntry($product, $initialQuantity, 'initial', 'Estoque inicial', $request->user()->id);
-            }
+            if ($fullQuantity > 0) $this->recordStockEntry($product, $fullQuantity, 'full', 'initial', 'Estoque inicial', $request->user()->id);
+            if ($emptyQuantity > 0) $this->recordStockEntry($product, $emptyQuantity, 'empty', 'initial', 'Estoque inicial vazio', $request->user()->id);
         });
-        return back()->with('success', 'Produto cadastrado.');
+
+        return back()->with('success', 'Produto cadastrado com saldos de botijas com gás e vazias.');
     }
 
     public function editProduct(Product $product)
@@ -71,18 +88,26 @@ class CatalogController extends Controller
             'brand' => ['required', 'string', 'max:100'],
             'weight_kg' => ['required', 'integer', 'min:1', 'max:999'],
             'description' => ['nullable', 'string', 'max:1000'],
+            'minimum_stock' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
             'purchase_price' => ['required', 'numeric', 'min:0'],
             'reseller_price' => ['nullable', 'numeric', 'min:0'],
             'unit_price' => ['nullable', 'numeric', 'min:0'],
+            'unit_no_exchange_price' => ['nullable', 'numeric', 'min:0'],
         ]);
-        if (Product::withTrashed()->where('brand', $data['brand'])->where('weight_kg', $data['weight_kg'])->where('id', '!=', $product->id)->exists()) {
-            throw ValidationException::withMessages(['brand' => 'Esta marca e peso já pertencem a outro produto, ativo ou arquivado.']);
-        }
-        $product->update([
-            ...$data,
-            'reseller_price' => $data['reseller_price'] ?? 0,
-            'unit_price' => $data['unit_price'] ?? 0,
-        ]);
+        DB::transaction(function () use ($product, $data) {
+            $product = Product::withTrashed()->whereKey($product->id)->lockForUpdate()->firstOrFail();
+            if (Product::withTrashed()->where('brand', $data['brand'])->where('weight_kg', $data['weight_kg'])
+                ->where('id', '!=', $product->id)->exists()) {
+                throw ValidationException::withMessages(['brand' => 'Esta marca e peso já pertencem a outro produto, ativo ou arquivado.']);
+            }
+            $product->update([
+                ...$data,
+                'minimum_stock' => $data['minimum_stock'] ?? null,
+                'reseller_price' => $data['reseller_price'] ?? 0,
+                'unit_price' => $data['unit_price'] ?? 0,
+                'unit_no_exchange_price' => $data['unit_no_exchange_price'] ?? $product->unit_no_exchange_price,
+            ]);
+        });
         return redirect()->route('products.index')->with('success', 'Produto atualizado.');
     }
 
@@ -90,22 +115,24 @@ class CatalogController extends Controller
     {
         $data = $request->validate([
             'quantity_added' => ['required', 'integer', 'min:1', 'max:1000000000'],
+            'stock_kind' => ['nullable', Rule::in(['full', 'empty'])],
             'damaged_quantity_added' => ['prohibited'],
             'note' => ['nullable', 'string', 'max:255'],
         ]);
         DB::transaction(fn () => $this->recordStockEntry(
-            $product, (int) $data['quantity_added'], 'addition', $data['note'] ?? null, $request->user()->id
+            $product, (int) $data['quantity_added'], $data['stock_kind'] ?? 'full', 'addition', $data['note'] ?? null, $request->user()->id
         ));
         return back()->with('success', 'Quantidade adicionada ao estoque.');
     }
 
-    private function recordStockEntry(Product $product, int $quantity, string $source, ?string $note, int $userId): void
+    private function recordStockEntry(Product $product, int $quantity, string $stockKind, string $source, ?string $note, int $userId): void
     {
-        $updated = Product::whereKey($product->id)->where('quantity', '<=', 1000000000 - $quantity)->increment('quantity', $quantity);
+        $column = $stockKind === 'empty' ? 'empty_quantity' : 'quantity';
+        $updated = Product::whereKey($product->id)->where($column, '<=', 1000000000 - $quantity)->increment($column, $quantity);
         if ($updated !== 1) {
             throw ValidationException::withMessages(['quantity_added' => 'Não foi possível adicionar esta quantidade. Verifique o saldo e tente novamente.']);
         }
-        $after = Product::whereKey($product->id)->value('quantity');
+        $after = Product::whereKey($product->id)->value($column);
         ProductStockEntry::create([
             'product_id' => $product->id,
             'created_by_user_id' => $userId,
@@ -114,6 +141,7 @@ class CatalogController extends Controller
             'quantity_before' => $after - $quantity,
             'quantity_after' => $after,
             'source' => $source,
+            'stock_kind' => $stockKind,
             'note' => $note,
         ]);
     }
@@ -125,7 +153,7 @@ class CatalogController extends Controller
             if ($product->stockEntries()->exists()) {
                 throw ValidationException::withMessages(['product' => 'Este produto tem histórico de entradas e saldo inicial e não pode ser apagado.']);
             }
-            if ($product->quantity > 0) {
+            if ($product->quantity > 0 || $product->empty_quantity > 0) {
                 throw ValidationException::withMessages(['product' => 'Este produto ainda tem botijas em estoque e não pode ser apagado.']);
             }
             $product->delete();
@@ -141,8 +169,14 @@ class CatalogController extends Controller
 
     public function locations()
     {
+        $locations = Location::where('is_sales_point', true)->where('kind', 'physical')->orderBy('name')->get();
+        $stockByLocation = ProductStandStock::whereIn('location_id', $locations->pluck('id'))
+            ->selectRaw('location_id, SUM(quantity) as full_total, SUM(empty_quantity) as empty_total, SUM(damaged_quantity) as damaged_total, SUM(debt_quantity) as debt_total')
+            ->groupBy('location_id')->get()->keyBy('location_id');
+
         return view('catalog.locations', [
-            'locations' => Location::where('is_sales_point', true)->where('kind', 'physical')->orderBy('name')->get(),
+            'locations' => $locations,
+            'stockByLocation' => $stockByLocation,
         ]);
     }
 
@@ -175,10 +209,26 @@ class CatalogController extends Controller
     public function updateLocationStatus(Location $location)
     {
         abort_unless($location->kind === 'physical' && $location->is_sales_point, 404);
-        $location->update(['is_active' => ! $location->is_active]);
+        $isActive = DB::transaction(function () use ($location) {
+            $location = Location::whereKey($location->id)->lockForUpdate()->firstOrFail();
+            if ($location->is_active) {
+                $hasPendingCylinders = ProductStandStock::where('location_id', $location->id)
+                    ->where(fn ($query) => $query->where('quantity', '>', 0)
+                        ->orWhere('empty_quantity', '>', 0)
+                        ->orWhere('damaged_quantity', '>', 0)
+                        ->orWhere('debt_quantity', '>', 0))
+                    ->exists();
+                if ($hasPendingCylinders) {
+                    throw ValidationException::withMessages(['location_status' => 'Não é possível desativar este local: existem botijas por regularizar. Faça o fecho ou a devolução antes de desativar.']);
+                }
+            }
+            $location->update(['is_active' => ! $location->is_active]);
 
-        return redirect()->route('locations.index')->with('success', $location->is_active
+            return $location->is_active;
+        });
+
+        return redirect()->route('locations.index')->with('success', $isActive
             ? 'Local ativado e disponível para novas operações.'
-            : 'Local desativado. O histórico e o estoque foram mantidos.');
+            : 'Local desativado. O histórico foi mantido.');
     }
 }

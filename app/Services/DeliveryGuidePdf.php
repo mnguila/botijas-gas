@@ -13,6 +13,7 @@ class DeliveryGuidePdf
         $chunks = $items->chunk(10);
         $guideNumber = str_pad((string) $items->min('id'), 6, '0', STR_PAD_LEFT);
         $totalCents = $items->sum(fn ($item) => $item->quantity * (int) round((float) $item->unit_price * 100));
+        $discountCents = $items->sum(fn ($item) => $item->quantity * (int) round((float) $item->unit_discount * 100));
 
         foreach ($chunks as $pageIndex => $pageItems) {
             $commands = [];
@@ -39,7 +40,7 @@ class DeliveryGuidePdf
 
             $this->text($commands, 'PRODUTO', 55, 518, 9, true, [0.4, 0.48, 0.54]);
             $this->text($commands, 'QTD.', 303, 518, 9, true, [0.4, 0.48, 0.54]);
-            $this->text($commands, 'PREÇO UNIT.', 365, 518, 9, true, [0.4, 0.48, 0.54]);
+            $this->text($commands, 'PREÇO C/DESC.', 365, 518, 9, true, [0.4, 0.48, 0.54]);
             $this->text($commands, 'TOTAL', 475, 518, 9, true, [0.4, 0.48, 0.54]);
 
             foreach ($pageItems->values() as $index => $item) {
@@ -53,6 +54,11 @@ class DeliveryGuidePdf
             }
 
             if ($pageIndex === $chunks->count() - 1) {
+                if ($discountCents > 0) {
+                    $unitDiscount = (float) $items->first(fn ($item) => (float) $item->unit_discount > 0)->unit_discount;
+                    $this->text($commands, 'DESCONTO ('.$this->money($unitDiscount).'/BOTIJA)', 260, 250, 8, true, [0.4, 0.48, 0.54]);
+                    $this->text($commands, $this->money($discountCents / 100), 455, 250, 9, true);
+                }
                 $this->text($commands, 'TOTAL DA ENTREGA', 315, 226, 10, true, [0.4, 0.48, 0.54]);
                 $this->text($commands, $this->money($totalCents / 100), 455, 226, 12, true, [0.04, 0.45, 0.53]);
                 $this->text($commands, 'OBSERVAÇÕES', 44, 192, 9, true, [0.4, 0.48, 0.54]);
