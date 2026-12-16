@@ -6,9 +6,8 @@
     @if(auth()->user()->canRegisterSales())<a class="small-link" href="{{ route('sales.index') }}">Ver vendas →</a>@endif
 </div>
 
-@if(auth()->user()->is_super_admin)
 <section class="panel">
-    <h2>Registar viagem de distribuição</h2>
+    <h2>Registar distribuição</h2>
     @if($allocatableProducts->isEmpty() || $activeStands->isEmpty())
         <p class="muted">Cadastre uma banca e defina o custo e os dois preços de venda de pelo menos um produto antes de fazer uma alocação.</p>
     @else
@@ -46,11 +45,10 @@
             <button type="button" class="allocation-trip-add" data-allocation-add>+ Adicionar outra banca</button>
             <p class="allocation-trip-summary" data-allocation-summary aria-live="polite"></p>
             <label class="allocation-trip-note">Observação <span class="muted">(opcional)</span><input name="note" maxlength="255" value="{{ old('note') }}" placeholder="Referência da viagem"></label>
-            <button type="submit">Registar viagem e alocar botijas</button>
+            <button type="submit">Registar distribuição</button>
         </form>
     @endif
 </section>
-@endif
 
 <section class="panel">
     <h2>Estoque por local</h2>

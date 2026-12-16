@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\AllocationDispatch;
+use App\Models\AccessGroup;
 use App\Models\DailyStandClosure;
 use App\Models\Location;
+use App\Models\Permission;
 use App\Models\Product;
 use App\Models\ProductAllocation;
 use App\Models\ProductStandStock;
@@ -24,6 +26,39 @@ class AllocationDispatchTest extends TestCase
         $user->forceFill(['is_super_admin' => true])->save();
 
         return $user;
+    }
+
+    public function test_user_with_allocation_group_permission_can_register_trip_but_cannot_correct_it(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $group = AccessGroup::create(['name' => 'Distribuição']);
+        $group->permissions()->attach(Permission::where('key', 'allocations.manage')->firstOrFail());
+        $worker = User::create(['name' => 'Distribuidor', 'username' => 'distribuidor',
+            'password' => 'password12345', 'is_active' => true]);
+        $worker->groups()->attach($group);
+
+        $this->actingAs($worker)->get('/allocations')->assertOk()
+            ->assertSee('Registar distribuição')
+            ->assertSee('data-allocation-trip', false);
+        $this->post('/allocations', [
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'Motorista',
+            'stand_allocations' => [['location_id' => $stand->id, 'quantities' => [$product->id => 2]]],
+        ])->assertSessionHas('success');
+
+        $allocation = ProductAllocation::firstOrFail();
+        $this->assertSame($worker->id, $allocation->created_by_user_id);
+        $this->assertSame(2, ProductStandStock::firstOrFail()->quantity);
+        $this->get('/allocations')->assertDontSee('id="allocation-edit-dialog"', false);
+        $this->patch("/allocations/{$allocation->id}", [])->assertForbidden();
+        $this->post("/allocations/{$allocation->id}/cancel", [])->assertForbidden();
+
+        $other = User::create(['name' => 'Sem acesso', 'username' => 'sem_acesso',
+            'password' => 'password12345', 'is_active' => true]);
+        $this->actingAs($other)->get('/allocations')->assertForbidden();
+        $this->post('/allocations', [])->assertForbidden();
     }
 
     public function test_one_truck_trip_allocates_multiple_products_to_multiple_stands(): void

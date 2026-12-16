@@ -2,7 +2,6 @@
 @section('title', $pageChannel === 'unit' ? 'Venda por unidade' : ($pageChannel === 'wholesale' ? 'Venda a grosso' : 'Vendas'))
 @section('content')
 
-
 <div class="operation-grid {{ $canWholesale && $canUnit ? '' : 'operation-grid-single' }}">
     @if(! $canWholesale && ! $canUnit)
         <section class="panel"><p class="muted">Não tem permissão para este tipo de venda ou o posto atribuído não permite esta operação.</p></section>
@@ -84,8 +83,8 @@
         <dl class="sale-confirm-details">
             <div><dt>Cliente</dt><dd data-sale-confirm-customer></dd></div>
             <div data-sale-confirm-discount-row hidden><dt>Desconto por botija</dt><dd data-sale-confirm-discount></dd></div>
-            <div><dt>Destino / posto</dt><dd data-sale-confirm-destination></dd></div>
-            <div><dt>Total previsto</dt><dd data-sale-confirm-total></dd></div>
+            <div class="sale-confirm-destination-row"><dt>Destino / posto</dt><dd data-sale-confirm-destination></dd></div>
+            <div class="sale-confirm-total-row"><dt>Total previsto</dt><dd data-sale-confirm-total></dd></div>
         </dl>
         <div class="sale-confirm-actions">
             <button type="button" class="sale-confirm-back" data-sale-confirm-back autofocus>Voltar e corrigir</button>

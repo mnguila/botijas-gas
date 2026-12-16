@@ -41,7 +41,6 @@ class AllocationController extends Controller
 
     public function store(Request $request, InventoryBalances $balances)
     {
-        abort_unless($request->user()->is_super_admin, 403);
         $plate = $request->input('truck_plate');
         $driver = $request->input('driver_name');
         $request->merge([

@@ -4,8 +4,8 @@
 <div class="dashboard-hero">
     <div>
         <span class="dashboard-eyebrow">Visão geral do negócio</span>
-        <h2>{{ $canManageProducts ? 'Investimento em produtos' : 'Visão geral' }}</h2>
-        <p>{{ $canManageProducts ? 'Veja as botijas registadas e o capital investido em cada produto.' : 'Aceda às áreas de trabalho disponíveis para a sua conta.' }}</p>
+        <h2>{{ $canManageProducts ? 'Vendas de hoje' : 'Visão geral' }}</h2>
+        <p>{{ $canManageProducts ? 'Veja as botijas vendidas hoje e o valor total das vendas.' : 'Aceda às áreas de trabalho disponíveis para a sua conta.' }}</p>
     </div>
     @if($dailySalesRevenueCents !== null)
         <div class="dashboard-hero-actions">
