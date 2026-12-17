@@ -138,6 +138,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .dashboard-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:18px 0}
 .dashboard-stand-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dashboard-bank-metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:0}.dashboard-bank-card strong{margin-top:14px}.dashboard-bank-card .metric-help{line-height:1.5}.dashboard-bank-products{display:grid;gap:8px;margin:15px 0 0;padding:13px 0 0;border-top:1px solid #e5ebed;list-style:none}.dashboard-bank-products li{display:flex;justify-content:space-between;gap:12px;color:#5a747a;font-size:11px}.dashboard-bank-products li span{min-width:0;overflow-wrap:anywhere}.dashboard-bank-products li b{color:#1e3d43}
+.dashboard-bank-sales{margin-top:18px;padding:13px 14px;background:#eaf8f2;border:1px solid #ccebdd;border-radius:10px}.dashboard-bank-sales span{display:block;color:#397469;font-size:11px;font-weight:800}.dashboard-bank-card .dashboard-bank-sales strong{margin-top:6px;color:#087f69;font-size:20px;white-space:normal}
 .dashboard-metric{position:relative;min-height:145px;padding:21px;background:#fff;border:1px solid #e5ebed;border-radius:15px;box-shadow:0 4px 15px #173b4707;overflow:hidden}
 .dashboard-metric::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:#d9e9e7}
 .dashboard-metric.featured{background:#eaf8f2;border-color:#ccebdd}.dashboard-metric.featured::before{background:#19a983}

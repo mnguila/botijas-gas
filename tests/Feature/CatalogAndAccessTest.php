@@ -105,7 +105,7 @@ class CatalogAndAccessTest extends TestCase
     {
         $this->actingAs($this->owner());
         $this->get('/')->assertRedirect('/dashboard');
-        $this->get('/dashboard')->assertOk()->assertSee('Investimento em produtos');
+        $this->get('/dashboard')->assertOk()->assertSee('Vendas de hoje');
         $this->get('/products')->assertOk()->assertSee('Adicionar produto');
         $this->get('/locations')->assertOk()->assertSee('Adicionar local de venda');
         $this->get('/access/users')->assertOk()->assertSee('Adicionar utilizador');

@@ -53,6 +53,7 @@
                     <span class="metric-label">{{ $row['location']->name }}</span>
                     <strong>{{ number_format($row['total'], 0, ',', '.') }} <small>botijas</small></strong>
                     <span class="metric-help">{{ number_format($row['available'], 0, ',', '.') }} disponíveis · {{ number_format($row['empty'], 0, ',', '.') }} vazias · {{ number_format($row['damaged'], 0, ',', '.') }} avariadas</span>
+                    <div class="dashboard-bank-sales"><span>Vendas de hoje</span><strong>{{ number_format($row['daily_revenue_cents'] / 100, 2, ',', '.') }} MT</strong></div>
                     @if($row['stocks']->isNotEmpty())
                         <ul class="dashboard-bank-products">
                             @foreach($row['stocks'] as $stock)

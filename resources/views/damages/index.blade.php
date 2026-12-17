@@ -52,9 +52,7 @@
             <p class="damage-form-note">A quantidade será descontada do saldo disponível do armazém central.</p>
             <button type="submit" @disabled($products->isEmpty())>Registar avaria</button>
         </form>
-        @if(auth()->user()->canRegisterSales())
-            <p class="damage-return-note">Botija devolvida por um cliente? Registe a troca ou o reembolso na <a href="{{ route('sales.index') }}">venda correspondente</a>.</p>
-        @endif
+        
     </section>
 
     <section class="panel damage-balance">

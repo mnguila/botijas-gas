@@ -256,6 +256,47 @@ class SalesFlowTest extends TestCase
             ->assertDontSee('Botijas alocadas por banca');
     }
 
+    public function test_dashboard_bank_cards_show_todays_net_unit_sales_per_bank(): void
+    {
+        $this->artisan('db:seed')->assertSuccessful();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 20,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $first = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $second = Location::create(['name' => 'Banca Norte', 'kind' => 'physical', 'is_sales_point' => true]);
+        $addSale = function (Location $stand, string $channel, int $quantity, int $price, $date, bool $cancelled = false) use ($product): ProductSale {
+            $order = SaleOrder::create([
+                'channel' => $channel, 'location_id' => $stand->id, 'sold_at' => $date,
+                'cancelled_at' => $cancelled ? now() : null,
+            ]);
+
+            return ProductSale::create([
+                'sale_order_id' => $order->id, 'product_id' => $product->id,
+                'channel' => $channel, 'location_id' => $stand->id,
+                'quantity' => $quantity, 'unit_price' => $price, 'unit_cost' => 100,
+                'sold_at' => $date,
+            ]);
+        };
+        $firstSale = $addSale($first, 'unit', 2, 160, now());
+        $addSale($second, 'unit', 1, 200, now());
+        $addSale($first, 'unit', 3, 160, now(), true);
+        $addSale($first, 'unit', 2, 160, now()->subDay());
+        $addSale($first, 'wholesale', 1, 140, now());
+        StockDamageEvent::create([
+            'product_id' => $product->id, 'product_sale_id' => $firstSale->id,
+            'location_id' => $first->id, 'kind' => 'refund', 'quantity' => 1,
+            'refund_cents' => 16000, 'reason' => 'Devolução',
+        ]);
+        $seller = User::create(['name' => 'Vendedor sem posto', 'username' => 'sem_posto',
+            'password' => 'password12345', 'is_active' => true]);
+        $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
+
+        $this->actingAs($seller)->get('/dashboard')->assertOk()
+            ->assertSee('Vendas de hoje')->assertSee('160,00 MT')->assertSee('200,00 MT')
+            ->assertViewHas('standOverview', fn ($rows) =>
+                $rows[0]['daily_revenue_cents'] === 16000
+                && $rows[1]['daily_revenue_cents'] === 20000);
+    }
+
     public function test_product_without_both_sale_prices_stays_in_stock_but_cannot_be_allocated_or_sold(): void
     {
         $this->actingAs($this->owner());
