@@ -23,6 +23,7 @@ class DailyStandClosureController extends Controller
     {
         $data = $request->validate([
             'date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'history_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'location_id' => ['nullable', 'integer', 'exists:locations,id'],
         ]);
         $point = $request->user()->is_super_admin ? null : $request->user()->salesLocation;
@@ -32,6 +33,7 @@ class DailyStandClosureController extends Controller
         $stands = Location::where('kind', 'physical')->where('is_sales_point', true)->orderBy('name')->get();
         if ($point) $stands = $stands->where('id', $point->id)->values();
         $date = $data['date'] ?? now()->toDateString();
+        $historyDate = $data['history_date'] ?? now()->toDateString();
         $locationId = isset($data['location_id']) ? (int) $data['location_id'] : $point?->id;
         abort_if($locationId && ! $stands->contains('id', $locationId), 403);
         $standIds = $stands->pluck('id');
@@ -77,9 +79,10 @@ class DailyStandClosureController extends Controller
         $selectedClosingStand = $locationId ? $closingStands->first(fn ($row) => $row['stand']->id === $locationId) : null;
         $history = DailyStandClosure::with(['items.product', 'location', 'createdBy', 'saleOrder'])
             ->when($point, fn ($query) => $query->where('location_id', $point->id))
+            ->whereDate('business_date', $historyDate)
             ->orderByDesc('business_date')->orderByDesc('id')->paginate(25)->withQueryString();
 
-        return view('sales.daily-closings', compact('date', 'locationId', 'closingStands', 'selectedClosingStand', 'sentTotal', 'closedCount', 'products', 'history'));
+        return view('sales.daily-closings', compact('date', 'historyDate', 'locationId', 'closingStands', 'selectedClosingStand', 'sentTotal', 'closedCount', 'products', 'history'));
     }
 
     public function store(Request $request, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)

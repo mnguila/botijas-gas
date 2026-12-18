@@ -7,15 +7,28 @@
 </div>
 
 <section class="panel">
-    <h2>Selecionar banca para o fecho</h2>
+    <h2>Bancas para o fecho</h2>
     <form method="get" action="{{ route('daily-closings.index') }}" class="daily-closure-date-form">
+        @if($historyDate !== now()->toDateString())<input type="hidden" name="history_date" value="{{ $historyDate }}">@endif
         <label>Dia da operação<input type="date" name="date" max="{{ now()->toDateString() }}" value="{{ $date }}" required></label>
-        <label>Local de venda<select name="location_id" required>
-            <option value="">Selecione a banca</option>
-            @foreach($closingStands as $row)<option value="{{ $row['stand']->id }}" @selected($locationId === $row['stand']->id)>{{ $row['stand']->name }} · {{ $row['existing'] ? 'fecho concluído' : 'por fechar' }}</option>@endforeach
-        </select></label>
-        <button type="submit" @disabled($closingStands->isEmpty())>Abrir fecho</button>
+        <button type="submit">Ver bancas</button>
     </form>
+    @if($closingStands->isNotEmpty())
+        <div class="daily-closure-cards" aria-label="Bancas com botijas para conferir">
+            @foreach($closingStands as $row)
+                @php($stand = $row['stand'])
+                @php($sentQuantity = $row['sent']->sum())
+                <a class="daily-closure-card {{ $locationId === $stand->id ? 'is-selected' : '' }}" data-closure-card="{{ $stand->id }}" href="{{ route('daily-closings.index', ['date' => $date, 'location_id' => $stand->id, 'history_date' => $historyDate]).'#banca-'.$stand->id }}" @if($locationId === $stand->id) aria-current="true" @endif>
+                    <span class="daily-closure-card-heading"><strong>{{ $stand->name }}</strong><span class="daily-closure-status {{ $row['existing'] ? 'is-closed' : 'is-open' }}">{{ $row['existing'] ? 'Fecho concluído' : 'Por fechar' }}</span></span>
+                    <span class="daily-closure-card-count">{{ number_format($sentQuantity, 0, ',', '.') }} <small>botijas enviadas no dia</small></span>
+                    @if($sentQuantity === 0)<span class="daily-closure-card-note">Saldo ou vendas pendentes de conferência</span>@endif
+                    <span class="daily-closure-card-action">{{ $row['existing'] ? 'Ver fecho' : 'Abrir fecho' }} →</span>
+                </a>
+            @endforeach
+        </div>
+    @else
+        <p class="muted daily-closure-no-cards">Não há bancas com envios, vendas ou saldo pendente para este dia.</p>
+    @endif
 </section>
 
 <div class="daily-closure-summary" aria-label="Resumo das bancas do dia">
@@ -25,7 +38,7 @@
 </div>
 
 <div class="daily-closure-list">
-    @forelse($selectedClosingStand ? [$selectedClosingStand] : [] as $row)
+    @foreach($selectedClosingStand ? [$selectedClosingStand] : [] as $row)
         @php($stand = $row['stand'])
         @php($sent = $row['sent'])
         @php($standBalances = $row['standBalances'])
@@ -34,14 +47,20 @@
         @php($productIds = $row['productIds'])
         @php($existing = $row['existing'])
         @php($isOldForm = old('location_id') == $stand->id && old('business_date') === $date)
-        <section class="panel daily-closure-stand @if($locationId === $stand->id) daily-closure-stand-selected @endif" id="banca-{{ $stand->id }}">
+        <dialog class="daily-closure-dialog" id="banca-{{ $stand->id }}" data-daily-closure-dialog aria-labelledby="daily-closure-title-{{ $stand->id }}">
+        <section class="panel daily-closure-stand daily-closure-stand-selected">
+            <button type="button" class="daily-closure-dialog-close" data-daily-closure-close aria-label="Fechar fecho de {{ $stand->name }}">×</button>
             <div class="daily-closure-stand-heading">
                 <div>
                     <span class="section-eyebrow">Banca · {{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}</span>
-                    <h2>{{ $stand->name }}@unless($stand->is_active) <small>(inativa)</small>@endunless</h2>
+                    <h2 id="daily-closure-title-{{ $stand->id }}">{{ $stand->name }}@unless($stand->is_active) <small>(inativa)</small>@endunless</h2>
                 </div>
                 <span class="daily-closure-status {{ $existing ? 'is-closed' : 'is-open' }}">{{ $existing ? 'Fecho concluído' : 'Por fechar' }}</span>
             </div>
+            @if(session('success'))<div class="alert" role="status">{{ session('success') }}</div>@endif
+            @if($errors->any() && old('location_id') == $stand->id)
+                <div class="stock-dialog-errors" role="alert"><strong>Verifique os dados do fecho:</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
+            @endif
             <div class="daily-closure-stand-metrics">
                 <span><strong>{{ number_format($sent->sum(), 0, ',', '.') }}</strong> enviadas hoje</span>
                 <span><strong>{{ number_format($standBalances->sum(), 0, ',', '.') }}</strong> no saldo da banca</span>
@@ -51,21 +70,34 @@
             @if($existing)
                 <p class="muted">O fecho desta banca já foi registado. Consulte os valores no histórico abaixo.</p>
             @else
-                <p class="muted">As vendas já lançadas na banca foram descontadas do saldo. Introduza as cheias devolvidas e apenas as vendas ainda anotadas em papel. Cada vazia recebida em papel corresponde a uma venda de gás; a venda de botija com gás é indicada separadamente.</p>
-                <form method="post" action="{{ route('daily-closings.store') }}" data-daily-closure-form data-digital-total-cents="{{ $digitalSales->sum('total_cents') }}">@csrf
+                <form method="post" action="{{ route('daily-closings.store') }}" data-daily-closure-form data-stand-name="{{ $stand->name }}" data-business-date="{{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}" data-digital-total-cents="{{ $digitalSales->sum('total_cents') }}">@csrf
                     <input type="hidden" name="business_date" value="{{ $date }}">
                     <input type="hidden" name="location_id" value="{{ $stand->id }}">
-                    <div class="tablewrap"><table>
-                        <thead><tr><th>Produto</th><th class="num">Cheias devolvidas</th><th class="num">Vazias recebidas</th><th class="num">Venda de botija + gás</th><th class="num">Vazias existentes na banca a devolver</th><th>Preços por unidade</th></tr></thead>
-                        <tbody>@foreach($productIds as $productId)@php($product = $products[$productId] ?? null)@php($quantity = (int) ($sent[$productId] ?? 0))@php($balance = (int) ($standBalances[$productId] ?? 0))@php($digital = $digitalSales->get($productId, ['quantity' => 0, 'no_exchange_quantity' => 0, 'total_cents' => 0]))<tr data-closure-line data-balance="{{ $balance }}" data-empty-balance="{{ (int) ($emptyBalances[$productId] ?? 0) }}" data-exchange-price="{{ $product?->unit_price ?? 0 }}" data-noexchange-price="{{ $product?->unit_no_exchange_price ?? 0 }}">
-                            <td><strong>{{ $product?->label ?? 'Produto #'.$productId }}</strong></td>
-                            <td><input aria-label="Cheias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][full_return]" data-closure-full min="0" max="{{ $balance }}" value="{{ $isOldForm ? old("lines.{$productId}.full_return", min($balance, max(0, $quantity - $digital['quantity']))) : min($balance, max(0, $quantity - $digital['quantity'])) }}" required></td>
-                            <td><input aria-label="Vazias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_return]" data-closure-empty min="0" max="{{ $balance }}" value="{{ $isOldForm ? old("lines.{$productId}.empty_return", 0) : 0 }}" required></td>
-                            <td><input aria-label="Vendas sem troca de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][no_exchange_quantity]" data-closure-noexchange min="0" max="{{ $balance }}" value="{{ $isOldForm ? old("lines.{$productId}.no_exchange_quantity", 0) : 0 }}" required></td>
-                            <td><input aria-label="Vazias já na banca a devolver de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_stock_return]" data-closure-empty-stock-return min="0" max="{{ $emptyBalances[$productId] ?? 0 }}" value="{{ $isOldForm ? old("lines.{$productId}.empty_stock_return", $emptyBalances[$productId] ?? 0) : ($emptyBalances[$productId] ?? 0) }}" required></td>
-                            <td class="daily-closure-prices"><span>Venda de gás: {{ number_format($product?->unit_price ?? 0, 2, ',', '.') }} MT</span><span>Venda de botija com gás: {{ (float) ($product?->unit_no_exchange_price ?? 0) > 0 ? number_format($product->unit_no_exchange_price, 2, ',', '.').' MT' : 'Por definir' }}</span></td>
-                        </tr>@endforeach</tbody>
-                    </table></div>
+                    <div class="daily-closure-form-heading"><span class="section-eyebrow">Conferência</span><h3>Quantidades por produto</h3></div>
+                    <div class="daily-closure-product-list">
+                        @foreach($productIds as $productId)
+                            @php($product = $products[$productId] ?? null)
+                            @php($quantity = (int) ($sent[$productId] ?? 0))
+                            @php($balance = (int) ($standBalances[$productId] ?? 0))
+                            @php($emptyBalance = (int) ($emptyBalances[$productId] ?? 0))
+                            @php($digital = $digitalSales->get($productId, ['quantity' => 0, 'no_exchange_quantity' => 0, 'total_cents' => 0]))
+                            <fieldset class="daily-closure-product-card" data-closure-line data-balance="{{ $balance }}" data-empty-balance="{{ $emptyBalance }}" data-exchange-price="{{ $product?->unit_price ?? 0 }}" data-noexchange-price="{{ $product?->unit_no_exchange_price ?? 0 }}">
+                                <legend>{{ $product?->label ?? 'Produto #'.$productId }}</legend>
+                                <div class="daily-closure-product-context"><span>{{ number_format($balance, 0, ',', '.') }} com gás no saldo da banca</span>@if($digital['quantity'] > 0)<span>{{ number_format($digital['quantity'], 0, ',', '.') }} já vendidas no sistema</span>@endif</div>
+                                <div class="daily-closure-product-fields">
+                                    <label>Cheias devolvidas<input aria-label="Cheias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][full_return]" data-closure-full min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.full_return", min($balance, max(0, $quantity - $digital['quantity']))) : min($balance, max(0, $quantity - $digital['quantity'])) }}" required></label>
+                                    <label>Vazias recebidas<input aria-label="Vazias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_return]" data-closure-empty min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.empty_return", 0) : 0 }}" required></label>
+                                    <label>Vendidas sem troca<input aria-label="Vendas sem troca de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][no_exchange_quantity]" data-closure-noexchange min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.no_exchange_quantity", 0) : 0 }}" required></label>
+                                </div>
+                                @if($emptyBalance > 0)
+                                    <label class="daily-closure-old-empties">Vazias que já estavam na banca e regressaram<input aria-label="Vazias já na banca a devolver de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_stock_return]" data-closure-empty-stock-return min="0" max="{{ $emptyBalance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.empty_stock_return", $emptyBalance) : $emptyBalance }}" required></label>
+                                @else
+                                    <input type="hidden" name="lines[{{ $productId }}][empty_stock_return]" data-closure-empty-stock-return value="0">
+                                @endif
+                                <div class="daily-closure-product-prices"><span>Gás: {{ number_format($product?->unit_price ?? 0, 2, ',', '.') }} MT</span><span>Botija com gás: {{ (float) ($product?->unit_no_exchange_price ?? 0) > 0 ? number_format($product->unit_no_exchange_price, 2, ',', '.').' MT' : 'Por definir' }}</span></div>
+                            </fieldset>
+                        @endforeach
+                    </div>
                     <div class="daily-closure-sale-values" aria-label="Valores das vendas neste fecho">
                         <article><span>Já registado na banca</span><strong>{{ number_format($digitalSales->sum('total_cents') / 100, 2, ',', '.') }} MT</strong><small>Vendas confirmadas neste fecho</small></article>
                         <article><span>Venda de gás · papel</span><strong data-closure-exchange-value>0,00 MT</strong><small>Botijas vazias recebidas</small></article>
@@ -81,16 +113,38 @@
                 </form>
             @endif
         </section>
-    @empty
-        <section class="panel daily-closure-empty">
-            <h2>{{ $closingStands->isEmpty() ? 'Sem bancas para conferir' : 'Selecione uma banca' }}</h2>
-            <p class="muted">{{ $closingStands->isEmpty() ? 'Não há envios nem botijas pendentes nas bancas para esta data.' : 'Escolha o local de venda acima para introduzir as quantidades do fecho.' }}</p>
-        </section>
-    @endforelse
+        </dialog>
+    @endforeach
 </div>
+
+<dialog class="sale-confirm-dialog" data-closure-confirm-dialog aria-labelledby="closure-confirm-title" aria-describedby="closure-confirm-message">
+    <div class="sale-confirm-dialog-content">
+        <span class="section-eyebrow">Confirmação do fecho</span>
+        <h2 id="closure-confirm-title">Confirmar fecho diário</h2>
+        <p id="closure-confirm-message">Deseja continuar e registar este fecho?</p>
+        <dl class="sale-confirm-details">
+            <div><dt>Banca</dt><dd data-closure-confirm-stand></dd></div>
+            <div><dt>Dia</dt><dd data-closure-confirm-date></dd></div>
+            <div><dt>Cheias devolvidas</dt><dd data-closure-confirm-full></dd></div>
+            <div><dt>Vazias recebidas</dt><dd data-closure-confirm-empty></dd></div>
+            <div><dt>Vendidas sem troca</dt><dd data-closure-confirm-noexchange></dd></div>
+            <div class="sale-confirm-total-row"><dt>Total das vendas</dt><dd data-closure-confirm-total></dd></div>
+        </dl>
+        <div class="sale-confirm-actions">
+            <button type="button" class="sale-confirm-back" data-closure-confirm-cancel autofocus>Cancelar</button>
+            <button type="button" class="sale-confirm-submit" data-closure-confirm-continue>Continuar e registar</button>
+        </div>
+    </div>
+</dialog>
 
 <section class="panel">
     <h2>Histórico de fechos</h2>
+    <form method="get" action="{{ route('daily-closings.index') }}" class="daily-closure-date-form daily-closure-history-filter">
+        <input type="hidden" name="date" value="{{ $date }}">
+        @if($locationId)<input type="hidden" name="location_id" value="{{ $locationId }}">@endif
+        <label>Dia do histórico<input type="date" name="history_date" max="{{ now()->toDateString() }}" value="{{ $historyDate }}" required></label>
+        <button type="submit">Ver histórico</button>
+    </form>
     <div class="tablewrap"><table>
         <thead><tr><th>Dia</th><th>Posto de Venda</th><th>Produtos</th><th class="num">Enviadas</th><th class="num">Botijas Cheias</th><th class="num">Vazias da banca devolvidas</th><th class="num">Já vendidas na banca</th><th class="num">Vendidas no fecho</th><th class="num">Venda de botija com gás</th><th class="num">Em dívida</th><th class="num">Valor total</th><th>Registado por</th><th>Ações</th></tr></thead>
         <tbody>@forelse($history as $closure)<tr>
@@ -112,13 +166,48 @@
                     <button class="smallbtn danger" type="submit">Cancelar fecho</button>
                 </form>@elseif($closure->cancellation_reason)<details><summary>Motivo</summary><p>{{ $closure->cancellation_reason }}</p></details>@endif
             </td>
-        </tr>@empty<tr><td colspan="13" class="muted">Ainda não há fechos registados.</td></tr>@endforelse</tbody>
+        </tr>@empty<tr><td colspan="13" class="muted">Não há fechos registados para este dia.</td></tr>@endforelse</tbody>
     </table></div>
     @if($history->hasPages())<nav class="history-pages" aria-label="Páginas dos fechos">@if($history->previousPageUrl())<a href="{{ $history->previousPageUrl() }}">← Anterior</a>@endif<span>Página {{ $history->currentPage() }} de {{ $history->lastPage() }}</span>@if($history->nextPageUrl())<a href="{{ $history->nextPageUrl() }}">Próxima →</a>@endif</nav>@endif
 </section>
 @endsection
 @push('scripts')
 <script>
+const closureConfirmDialog = document.querySelector('[data-closure-confirm-dialog]');
+let pendingClosureForm = null;
+let confirmedClosureForm = null;
+closureConfirmDialog.querySelector('[data-closure-confirm-cancel]').addEventListener('click', () => closureConfirmDialog.close());
+closureConfirmDialog.querySelector('[data-closure-confirm-continue]').addEventListener('click', () => {
+    if (!pendingClosureForm) return;
+    const form = pendingClosureForm;
+    confirmedClosureForm = form;
+    closureConfirmDialog.close();
+    form.requestSubmit();
+    if (confirmedClosureForm === form) confirmedClosureForm = null;
+});
+closureConfirmDialog.addEventListener('close', () => {
+    if (pendingClosureForm && confirmedClosureForm !== pendingClosureForm) {
+        pendingClosureForm.querySelector('button[type="submit"]')?.focus();
+    }
+    pendingClosureForm = null;
+});
+const dailyClosureDialog = document.querySelector('[data-daily-closure-dialog]');
+if (dailyClosureDialog) {
+    const selectedClosureCard = document.querySelector('[data-closure-card][aria-current="true"]');
+    const openDailyClosureDialog = () => {
+        if (!dailyClosureDialog.open) dailyClosureDialog.showModal();
+    };
+    openDailyClosureDialog();
+    selectedClosureCard?.addEventListener('click', event => {
+        event.preventDefault();
+        openDailyClosureDialog();
+    });
+    dailyClosureDialog.querySelector('[data-daily-closure-close]').addEventListener('click', () => dailyClosureDialog.close());
+    dailyClosureDialog.addEventListener('click', event => {
+        if (event.target === dailyClosureDialog) dailyClosureDialog.close();
+    });
+    dailyClosureDialog.addEventListener('close', () => selectedClosureCard?.focus());
+}
 document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
     const rows = [...form.querySelectorAll('[data-closure-line]')];
     const reason = form.querySelector('[data-closure-difference]');
@@ -160,6 +249,23 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
                 : 'Conferência completa: as vendas e as botijas devolvidas correspondem ao saldo da banca.';
     };
     form.addEventListener('input', update);
+    form.addEventListener('submit', event => {
+        if (confirmedClosureForm === form) {
+            confirmedClosureForm = null;
+            submit.disabled = true;
+            return;
+        }
+        event.preventDefault();
+        pendingClosureForm = form;
+        const sum = selector => rows.reduce((total, row) => total + (Number(row.querySelector(selector).value) || 0), 0);
+        closureConfirmDialog.querySelector('[data-closure-confirm-stand]').textContent = form.dataset.standName;
+        closureConfirmDialog.querySelector('[data-closure-confirm-date]').textContent = form.dataset.businessDate;
+        closureConfirmDialog.querySelector('[data-closure-confirm-full]').textContent = sum('[data-closure-full]');
+        closureConfirmDialog.querySelector('[data-closure-confirm-empty]').textContent = sum('[data-closure-empty]');
+        closureConfirmDialog.querySelector('[data-closure-confirm-noexchange]').textContent = sum('[data-closure-noexchange]');
+        closureConfirmDialog.querySelector('[data-closure-confirm-total]').textContent = form.querySelector('[data-closure-total-value]').textContent;
+        closureConfirmDialog.showModal();
+    });
     update();
 });
 </script>

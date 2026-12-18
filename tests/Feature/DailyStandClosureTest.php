@@ -42,6 +42,37 @@ class DailyStandClosureTest extends TestCase
         ];
     }
 
+    public function test_closure_history_defaults_to_today_and_can_filter_another_day(): void
+    {
+        $owner = $this->owner();
+        $this->actingAs($owner);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $today = now()->toDateString();
+        $yesterday = now()->subDay()->toDateString();
+        $current = DailyStandClosure::create([
+            'location_id' => $stand->id, 'business_date' => $today,
+            'created_by_user_id' => $owner->id,
+        ]);
+        $previous = DailyStandClosure::create([
+            'location_id' => $stand->id, 'business_date' => $yesterday,
+            'created_by_user_id' => $owner->id, 'cancelled_at' => now(),
+        ]);
+
+        $this->get('/daily-closings')->assertOk()
+            ->assertSee('name="history_date"', false)
+            ->assertViewHas('historyDate', $today)
+            ->assertViewHas('history', fn ($history) => $history->count() === 1 && $history->first()->id === $current->id);
+        $this->get('/daily-closings?history_date='.$yesterday)->assertOk()
+            ->assertViewHas('historyDate', $yesterday)
+            ->assertViewHas('history', fn ($history) => $history->count() === 1 && $history->first()->id === $previous->id);
+        $this->get('/daily-closings?date='.$yesterday)->assertOk()
+            ->assertViewHas('date', $yesterday)
+            ->assertViewHas('historyDate', $today)
+            ->assertViewHas('history', fn ($history) => $history->count() === 1 && $history->first()->id === $current->id);
+        $this->get('/daily-closings?history_date='.now()->addDay()->toDateString())
+            ->assertSessionHasErrors('history_date');
+    }
+
     public function test_daily_closure_records_unit_sales_returns_full_stock_and_keeps_empty_stock_separate(): void
     {
         [$stand, $product] = $this->prepare();
@@ -286,9 +317,24 @@ class DailyStandClosureTest extends TestCase
 
         $this->get('/daily-closings')->assertOk()->assertViewHas('closingStands', fn ($rows) => $rows->count() === 2)
             ->assertViewHas('sentTotal', 14)
-            ->assertSee('Selecione uma banca')->assertDontSee('Registar fecho de '.$north->name)
+            ->assertSee('data-closure-card="'.$north->id.'"', false)
+            ->assertSee('data-closure-card="'.$south->id.'"', false)
+            ->assertSee('location_id='.$north->id, false)
+            ->assertDontSee('<select name="location_id"', false)
+            ->assertDontSee('<dialog class="daily-closure-dialog"', false)
+            ->assertDontSee('Registar fecho de '.$north->name)
             ->assertDontSee('Banca Sem Envio');
         $this->get('/daily-closings?location_id='.$north->id)->assertOk()
+            ->assertSee('aria-current="true"', false)
+            ->assertSee('<dialog class="daily-closure-dialog"', false)
+            ->assertSee('data-daily-closure-close', false)
+            ->assertSee('data-closure-confirm-dialog', false)
+            ->assertSee('Deseja continuar e registar este fecho?')
+            ->assertSee('Continuar e registar')
+            ->assertSee('Quantidades por produto')
+            ->assertSee('Cheias devolvidas')
+            ->assertSee('Vendidas sem troca')
+            ->assertDontSee('As vendas já lançadas na banca foram descontadas do saldo.')
             ->assertSee('Registar fecho de '.$north->name)->assertDontSee('Registar fecho de Banca Sul');
         $this->get('/daily-closings?location_id='.$south->id)->assertOk()
             ->assertSee('Registar fecho de Banca Sul')->assertDontSee('Registar fecho de '.$north->name);
