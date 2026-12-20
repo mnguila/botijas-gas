@@ -17,10 +17,10 @@
 <section class="panel">
     <h2>Produtos</h2>
     <div class="tablewrap"><table>
-        <thead><tr><th>Produto</th><th class="num">Encomendadas</th><th class="num">Recebidas</th><th class="num">Pendentes</th>@if(in_array($order->status, ['sent', 'partial']))<th>Registar receção</th>@endif</tr></thead>
+        <thead><tr><th>Produto</th><th class="num">Encomendadas</th><th class="num">Recebidas</th><th class="num">Pendentes</th>@if(in_array($order->status, ['sent', 'partial']) && $canWarehouse)<th>Registar receção</th>@endif</tr></thead>
         <tbody>@foreach($order->items as $item)
             <tr><td><strong>{{ $item->product?->label ?? 'Produto removido' }}</strong></td><td class="num">{{ number_format($item->quantity, 0, ',', '.') }}</td><td class="num">{{ number_format($item->received_quantity, 0, ',', '.') }}</td><td class="num">{{ number_format($item->quantity - $item->received_quantity, 0, ',', '.') }}</td>
-                @if(in_array($order->status, ['sent', 'partial']))<td>@if($item->quantity > $item->received_quantity)
+                @if(in_array($order->status, ['sent', 'partial']) && $canWarehouse)<td>@if($item->quantity > $item->received_quantity)
                     <form class="supplier-receive-form" method="post" action="{{ route('supplier-orders.receive', [$order, $item]) }}">@csrf
                         <input type="number" name="quantity" min="1" max="{{ $item->quantity - $item->received_quantity }}" value="{{ $item->quantity - $item->received_quantity }}" aria-label="Quantidade recebida de {{ $item->product?->label }}" required>
                         <button type="submit" class="smallbtn">Receber</button>
@@ -28,9 +28,11 @@
         @endforeach</tbody>
     </table></div>
     @if($order->status === 'draft')
-        <p class="muted supplier-action-note">Ao confirmar o envio, as vazias deixam o saldo do armazém e passam a constar no fornecedor.</p>
-        <div class="supplier-actions"><form method="post" action="{{ route('supplier-orders.send', $order) }}" onsubmit="return confirm('Confirmar o envio das botijas vazias ao fornecedor?')">@csrf<button type="submit">Confirmar envio</button></form>
-            <form method="post" action="{{ route('supplier-orders.cancel', $order) }}" onsubmit="return confirm('Cancelar esta encomenda ainda não enviada?')">@csrf<button type="submit" class="secondary">Cancelar encomenda</button></form></div>
+        <p class="muted supplier-action-note">{{ $canWarehouse ? 'Ao confirmar o envio, as vazias deixam o saldo do armazém e passam a constar no fornecedor.' : 'Aguardar a confirmação da saída pelo armazém central.' }}</p>
+        <div class="supplier-actions">
+            @if($canWarehouse)<form method="post" action="{{ route('supplier-orders.send', $order) }}" onsubmit="return confirm('Confirmar o envio das botijas vazias ao fornecedor?')">@csrf<button type="submit">Confirmar envio</button></form>@endif
+            @if($canCancel)<form method="post" action="{{ route('supplier-orders.cancel', $order) }}" onsubmit="return confirm('Cancelar esta encomenda ainda não enviada?')">@csrf<button type="submit" class="secondary">Cancelar encomenda</button></form>@endif
+        </div>
     @endif
 </section>
 

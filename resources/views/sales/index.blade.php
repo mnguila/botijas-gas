@@ -230,6 +230,7 @@ document.querySelectorAll('[data-sale-items]').forEach(list => {
             search.setAttribute('aria-expanded', 'true');
         };
         search.addEventListener('focus', show);
+        search.addEventListener('pointerdown', () => { if (results.hidden && document.activeElement === search) show(); });
         search.addEventListener('input', () => { select.value = ''; search.setCustomValidity('Selecione um produto da lista.'); show(); refresh(); });
         search.addEventListener('keydown', event => {
             if (event.key === 'Escape') { close(); return; }
@@ -249,6 +250,7 @@ document.querySelectorAll('[data-sale-items]').forEach(list => {
         });
         field.addEventListener('focusout', () => { setTimeout(() => { if (!field.contains(document.activeElement)) close(); }, 0); });
         document.addEventListener('click', event => { if (!field.contains(event.target)) close(); });
+        return { search, show };
     };
     const refresh = () => {
         let amountCents = 0;
@@ -286,9 +288,12 @@ document.querySelectorAll('[data-sale-items]').forEach(list => {
         if (row.querySelector('[data-item-sale-mode]')) row.querySelector('[data-item-sale-mode]').value = 'exchange';
         row.querySelector('[data-item-quantity]').value = '';
         list.appendChild(row);
-        setupProductSearch(row);
+        const productSearch = setupProductSearch(row);
         refresh();
-        row.querySelector('.sale-product-field input').focus();
+        requestAnimationFrame(() => {
+            productSearch.search.focus();
+            productSearch.show();
+        });
     });
     list.addEventListener('click', event => { if (event.target.closest('[data-remove-item]') && rows().length > 1) { event.target.closest('[data-sale-item]').remove(); refresh(); } });
     list.addEventListener('input', refresh);

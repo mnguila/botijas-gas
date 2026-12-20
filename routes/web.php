@@ -51,15 +51,15 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::patch('/allocations/{allocation}', [AllocationController::class, 'update'])->name('allocations.update');
         Route::post('/allocations/{allocation}/cancel', [AllocationController::class, 'cancel'])->name('allocations.cancel');
     });
-    Route::middleware('permission:supplier-orders.manage')->group(function () {
+    Route::middleware('permission:supplier-orders.request,supplier-orders.warehouse')->group(function () {
         Route::get('/supplier-orders', [SupplierOrderController::class, 'index'])->name('supplier-orders.index');
-        Route::post('/supplier-orders', [SupplierOrderController::class, 'store'])->name('supplier-orders.store');
         Route::get('/supplier-orders/{order}', [SupplierOrderController::class, 'show'])->name('supplier-orders.show');
         Route::get('/supplier-orders/{order}/print', [SupplierOrderController::class, 'print'])->name('supplier-orders.print');
-        Route::post('/supplier-orders/{order}/send', [SupplierOrderController::class, 'send'])->name('supplier-orders.send');
-        Route::post('/supplier-orders/{order}/cancel', [SupplierOrderController::class, 'cancel'])->name('supplier-orders.cancel');
-        Route::post('/supplier-orders/{order}/items/{item}/receipts', [SupplierOrderController::class, 'receive'])->name('supplier-orders.receive');
     });
+    Route::post('/supplier-orders', [SupplierOrderController::class, 'store'])->middleware('permission:supplier-orders.request')->name('supplier-orders.store');
+    Route::post('/supplier-orders/{order}/cancel', [SupplierOrderController::class, 'cancel'])->middleware('permission:supplier-orders.request')->name('supplier-orders.cancel');
+    Route::post('/supplier-orders/{order}/send', [SupplierOrderController::class, 'send'])->middleware('permission:supplier-orders.warehouse')->name('supplier-orders.send');
+    Route::post('/supplier-orders/{order}/items/{item}/receipts', [SupplierOrderController::class, 'receive'])->middleware('permission:supplier-orders.warehouse')->name('supplier-orders.receive');
     Route::get('/damages', [StockDamageController::class, 'index'])->middleware('permission:damages.central.manage')->name('damages.index');
     Route::post('/damages', [StockDamageController::class, 'store'])->middleware('permission:damages.central.manage')->name('damages.store');
     Route::post('/damages/{damage}/replacements', [StockDamageController::class, 'replace'])->whereNumber('damage')->middleware('permission:damages.central.manage')->name('damages.replace');

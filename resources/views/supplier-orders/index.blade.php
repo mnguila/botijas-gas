@@ -3,7 +3,7 @@
 @section('content')
 <span class="section-eyebrow">Controle de botijas</span>
 <h2 class="page-title">Encomendas ao fornecedor</h2>
-<p class="page-subtitle">Prepare a reposição com as botijas vazias disponíveis no armazém. O saldo só muda quando confirmar o envio e cada receção.</p>
+<p class="page-subtitle">{{ $canRequest ? 'Prepare os pedidos com as botijas vazias disponíveis no armazém.' : 'Confirme a saída das vazias e registe as botijas com gás recebidas.' }} O saldo muda quando o armazém confirma cada movimento.</p>
 
 <div class="supplier-summary">
     <article><span>Vazias disponíveis no armazém</span><strong>{{ number_format($products->sum('available'), 0, ',', '.') }}</strong><small>Podem ser incluídas numa encomenda</small></article>
@@ -11,6 +11,7 @@
     <article><span>Encomendas em aberto</span><strong>{{ number_format($openCount, 0, ',', '.') }}</strong><small>Rascunhos e encomendas pendentes</small></article>
 </div>
 
+@if($canRequest)
 <section class="panel">
     <h2>Preparar encomenda</h2>
     <form method="post" action="{{ route('supplier-orders.store') }}">@csrf
@@ -28,6 +29,7 @@
         @endif
     </form>
 </section>
+@endif
 
 <section class="panel">
     <h2>Histórico de encomendas</h2>

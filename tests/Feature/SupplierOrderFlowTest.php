@@ -9,6 +9,7 @@ use App\Models\Location;
 use App\Models\SupplierOrder;
 use App\Models\SupplierOrderReceipt;
 use App\Models\User;
+use App\Models\AccessGroup;
 use App\Services\InventoryBalances;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -99,9 +100,44 @@ class SupplierOrderFlowTest extends TestCase
         $product = $this->product();
         $this->actingAs($operator)->get('/supplier-orders')->assertForbidden();
         $this->post('/supplier-orders', ['quantities' => [$product->id => 2]])->assertForbidden();
-        $permission = Permission::where('key', 'supplier-orders.manage')->firstOrFail();
+        $permission = Permission::where('key', 'supplier-orders.request')->firstOrFail();
         $operator->directPermissions()->attach($permission);
-        $this->get('/supplier-orders')->assertOk();
+        $this->get('/supplier-orders')->assertOk()->assertSee('Preparar encomenda');
+        $this->post('/supplier-orders', ['quantities' => [$product->id => 2]])->assertRedirect();
+        $order = SupplierOrder::firstOrFail();
+        $item = $order->items()->firstOrFail();
+        $this->get("/supplier-orders/{$order->id}")->assertDontSee('Confirmar envio')->assertDontSee('Registar receção');
+        $this->post("/supplier-orders/{$order->id}/send")->assertForbidden();
+        $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 1])->assertForbidden();
+
+        $warehouse = User::create(['name' => 'Armazém', 'username' => 'armazem', 'password' => 'password12345', 'is_active' => true]);
+        $warehouse->directPermissions()->attach(Permission::where('key', 'supplier-orders.warehouse')->firstOrFail());
+        $this->actingAs($warehouse)->get('/supplier-orders')->assertOk()->assertDontSee('Preparar encomenda');
+        $this->post('/supplier-orders', ['quantities' => [$product->id => 2]])->assertForbidden();
+        $this->post("/supplier-orders/{$order->id}/cancel")->assertForbidden();
+        $this->get("/supplier-orders/{$order->id}")->assertSee('Confirmar envio')->assertDontSee('Cancelar encomenda');
+        $this->post("/supplier-orders/{$order->id}/send")->assertSessionHas('success');
+        $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção');
+        $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 2])->assertSessionHas('success');
+        $this->assertSame('received', $order->fresh()->status);
+    }
+
+    public function test_legacy_order_access_becomes_request_only_for_users_and_groups(): void
+    {
+        $legacy = Permission::create(['key' => 'supplier-orders.manage', 'label' => 'Acesso antigo']);
+        $user = $this->user(false);
+        $user->directPermissions()->attach($legacy);
+        $group = AccessGroup::create(['name' => 'Gestores']);
+        $group->permissions()->attach($legacy);
+
+        $migration = require database_path('migrations/2026_12_20_000003_split_supplier_order_permissions.php');
+        $migration->up();
+
+        $this->assertDatabaseMissing('permissions', ['key' => 'supplier-orders.manage']);
+        $this->assertTrue($user->hasPermission('supplier-orders.request'));
+        $this->assertFalse($user->hasPermission('supplier-orders.warehouse'));
+        $this->assertTrue($group->permissions()->where('key', 'supplier-orders.request')->exists());
+        $this->assertFalse($group->permissions()->where('key', 'supplier-orders.warehouse')->exists());
     }
 
     public function test_order_notification_is_visible_only_with_permission(): void

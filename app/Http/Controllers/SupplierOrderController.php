@@ -12,17 +12,20 @@ use Illuminate\Validation\ValidationException;
 
 class SupplierOrderController extends Controller
 {
-    public function index(InventoryBalances $balances)
+    public function index(Request $request, InventoryBalances $balances)
     {
-        $products = Product::orderBy('brand')->orderBy('weight_kg')->get()
-            ->map(fn (Product $product) => ['product' => $product, 'available' => $balances->centralEmptyQuantity($product)])
-            ->filter(fn (array $row) => $row['available'] > 0)->values();
+        $canRequest = $request->user()->hasPermission('supplier-orders.request');
+        $products = $canRequest
+            ? Product::orderBy('brand')->orderBy('weight_kg')->get()
+                ->map(fn (Product $product) => ['product' => $product, 'available' => $balances->centralEmptyQuantity($product)])
+                ->filter(fn (array $row) => $row['available'] > 0)->values()
+            : collect();
         $orders = SupplierOrder::with(['createdBy', 'items'])->latest()->paginate(20);
         $openCount = SupplierOrder::whereIn('status', ['draft', 'sent', 'partial'])->count();
         $pending = SupplierOrderItem::whereHas('order', fn ($query) => $query->whereIn('status', ['sent', 'partial']))
             ->selectRaw('COALESCE(SUM(quantity - received_quantity), 0) as pending')->value('pending');
 
-        return view('supplier-orders.index', compact('products', 'orders', 'pending', 'openCount'));
+        return view('supplier-orders.index', compact('products', 'orders', 'pending', 'openCount', 'canRequest'));
     }
 
     public function store(Request $request)
@@ -40,7 +43,7 @@ class SupplierOrderController extends Controller
             throw ValidationException::withMessages(['quantities' => 'Foi indicado um produto inexistente ou arquivado.']);
         }
 
-        $order = DB::transaction(function () use ($request, $data, $quantities) {
+        $order = DB::transaction(function () use ($request, $quantities) {
             $order = SupplierOrder::create([
                 'status' => 'draft',
                 'created_by_user_id' => $request->user()->id,
@@ -52,14 +55,17 @@ class SupplierOrderController extends Controller
             return $order;
         });
 
-        return redirect()->route('supplier-orders.show', $order)->with('success', 'Encomenda criada. Confirme o envio quando as botijas vazias saírem do armazém.');
+        return redirect()->route('supplier-orders.show', $order)->with('success', 'Pedido de encomenda criado. A saída das botijas vazias será confirmada pelo armazém.');
     }
 
-    public function show(SupplierOrder $order)
+    public function show(Request $request, SupplierOrder $order)
     {
         $order->load(['createdBy', 'sentBy', 'items.product', 'items.receipts.createdBy']);
+        $canWarehouse = $request->user()->hasPermission('supplier-orders.warehouse');
+        $canCancel = $request->user()->hasPermission('supplier-orders.request')
+            && ($request->user()->is_super_admin || $order->created_by_user_id === $request->user()->id);
 
-        return view('supplier-orders.show', compact('order'));
+        return view('supplier-orders.show', compact('order', 'canWarehouse', 'canCancel'));
     }
 
     public function print(SupplierOrder $order)
@@ -120,10 +126,11 @@ class SupplierOrderController extends Controller
         return back()->with('success', 'Receção registada. As botijas recebidas entraram no estoque com gás do armazém central.');
     }
 
-    public function cancel(SupplierOrder $order)
+    public function cancel(Request $request, SupplierOrder $order)
     {
-        DB::transaction(function () use ($order) {
+        DB::transaction(function () use ($request, $order) {
             $order = SupplierOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            abort_unless($request->user()->is_super_admin || $order->created_by_user_id === $request->user()->id, 403);
             if ($order->status !== 'draft') {
                 throw ValidationException::withMessages(['order' => 'Só é possível cancelar uma encomenda que ainda não foi enviada.']);
             }

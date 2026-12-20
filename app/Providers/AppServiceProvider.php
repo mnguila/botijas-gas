@@ -31,7 +31,8 @@ class AppServiceProvider extends ServiceProvider
                     ->get(['id', 'brand', 'weight_kg', 'damaged_quantity'])
                 : collect();
             $canViewDebtNotifications = auth()->user()?->hasPermission('sales.closings.manage') ?? false;
-            $canViewSupplierOrderNotifications = auth()->user()?->hasPermission('supplier-orders.manage') ?? false;
+            $canViewSupplierOrderNotifications = auth()->user()?->hasPermission('supplier-orders.request')
+                || auth()->user()?->hasPermission('supplier-orders.warehouse');
             $pendingSupplierOrders = $canViewSupplierOrderNotifications
                 ? SupplierOrder::with('items')->whereIn('status', ['draft', 'sent', 'partial'])->orderBy('created_at')->get()
                 : collect();
