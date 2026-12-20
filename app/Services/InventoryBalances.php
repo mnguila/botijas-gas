@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Product;
 use App\Models\ProductStandStock;
 use App\Models\AllocationRequestItem;
+use App\Models\SupplierOrderItem;
 
 class InventoryBalances
 {
@@ -33,7 +34,17 @@ class InventoryBalances
 
     public function centralEmptyQuantity(Product $product): int
     {
-        return $product->empty_quantity - (int) ProductStandStock::where('product_id', $product->id)->sum('empty_quantity');
+        return $product->empty_quantity
+            - (int) ProductStandStock::where('product_id', $product->id)->sum('empty_quantity')
+            - $this->atSupplierQuantity($product);
+    }
+
+    public function atSupplierQuantity(Product $product): int
+    {
+        return (int) SupplierOrderItem::where('product_id', $product->id)
+            ->whereHas('order', fn ($query) => $query->whereIn('status', ['sent', 'partial']))
+            ->selectRaw('COALESCE(SUM(quantity - received_quantity), 0) as pending')
+            ->value('pending');
     }
 
     public function inTransitQuantity(Product $product): int

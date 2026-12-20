@@ -12,6 +12,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SalesController;
 use App\Http\Controllers\StockDamageController;
 use App\Http\Controllers\SalesPointAssignmentController;
+use App\Http\Controllers\SupplierOrderController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function () {
@@ -49,6 +50,15 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/allocations', [AllocationController::class, 'store'])->name('allocations.store');
         Route::patch('/allocations/{allocation}', [AllocationController::class, 'update'])->name('allocations.update');
         Route::post('/allocations/{allocation}/cancel', [AllocationController::class, 'cancel'])->name('allocations.cancel');
+    });
+    Route::middleware('permission:supplier-orders.manage')->group(function () {
+        Route::get('/supplier-orders', [SupplierOrderController::class, 'index'])->name('supplier-orders.index');
+        Route::post('/supplier-orders', [SupplierOrderController::class, 'store'])->name('supplier-orders.store');
+        Route::get('/supplier-orders/{order}', [SupplierOrderController::class, 'show'])->name('supplier-orders.show');
+        Route::get('/supplier-orders/{order}/print', [SupplierOrderController::class, 'print'])->name('supplier-orders.print');
+        Route::post('/supplier-orders/{order}/send', [SupplierOrderController::class, 'send'])->name('supplier-orders.send');
+        Route::post('/supplier-orders/{order}/cancel', [SupplierOrderController::class, 'cancel'])->name('supplier-orders.cancel');
+        Route::post('/supplier-orders/{order}/items/{item}/receipts', [SupplierOrderController::class, 'receive'])->name('supplier-orders.receive');
     });
     Route::get('/damages', [StockDamageController::class, 'index'])->middleware('permission:damages.central.manage')->name('damages.index');
     Route::post('/damages', [StockDamageController::class, 'store'])->middleware('permission:damages.central.manage')->name('damages.store');

@@ -17,6 +17,7 @@ return [
             ['label' => 'Despesas operacionais', 'route' => 'expenses.index', 'active' => 'expenses.*', 'permissions' => ['expenses.create', 'expenses.approve', 'expenses.view'], 'icon' => 'i-receipt'],
             ['label' => 'Alocar às bancas', 'route' => 'allocations.index', 'active' => 'allocations.*', 'permission' => 'allocations.manage', 'icon' => 'i-move'],
             ['label' => 'Botijas avariadas', 'route' => 'damages.index', 'active' => 'damages.*', 'permissions' => ['damages.central.manage'], 'icon' => 'i-box'],
+            ['label' => 'Encomendas ao fornecedor', 'route' => 'supplier-orders.index', 'active' => 'supplier-orders.*', 'permission' => 'supplier-orders.manage', 'icon' => 'i-move'],
             ['label' => 'Produtos', 'route' => 'products.index', 'active' => 'products.*', 'permission' => 'products.manage', 'icon' => 'i-box'],
             ['label' => 'Locais de venda', 'route' => 'locations.index', 'active' => 'locations.*', 'permission' => 'locations.manage', 'icon' => 'i-pin'],
             ['label' => 'Atribuir postos', 'route' => 'sales.points.index', 'active' => 'sales.points.*', 'permission' => 'sales.points.assign', 'icon' => 'i-users'],

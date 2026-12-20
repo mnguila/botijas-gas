@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\Product;
 use App\Models\ProductStandStock;
+use App\Models\SupplierOrder;
 use Illuminate\Support\Facades\View;
 use Illuminate\View\View as BladeView;
 use Illuminate\Support\ServiceProvider;
@@ -30,6 +31,10 @@ class AppServiceProvider extends ServiceProvider
                     ->get(['id', 'brand', 'weight_kg', 'damaged_quantity'])
                 : collect();
             $canViewDebtNotifications = auth()->user()?->hasPermission('sales.closings.manage') ?? false;
+            $canViewSupplierOrderNotifications = auth()->user()?->hasPermission('supplier-orders.manage') ?? false;
+            $pendingSupplierOrders = $canViewSupplierOrderNotifications
+                ? SupplierOrder::with('items')->whereIn('status', ['draft', 'sent', 'partial'])->orderBy('created_at')->get()
+                : collect();
             $pendingStandDebts = collect();
             if ($canViewDebtNotifications) {
                 $query = ProductStandStock::with(['product', 'location'])->where('debt_quantity', '>', 0);
@@ -40,18 +45,23 @@ class AppServiceProvider extends ServiceProvider
             }
             $damageTotal = $pendingDamageProducts->sum('damaged_quantity');
             $debtTotal = $pendingStandDebts->sum('debt_quantity');
+            $supplierOrderTotal = $pendingSupplierOrders->count();
             $notificationParts = [];
             if ($damageTotal > 0) $notificationParts[] = $damageTotal.' '.($damageTotal === 1 ? 'botija avariada aguarda' : 'botijas avariadas aguardam').' reposição';
             if ($debtTotal > 0) $notificationParts[] = $debtTotal.' '.($debtTotal === 1 ? 'botija em dívida na banca' : 'botijas em dívida nas bancas');
+            if ($supplierOrderTotal > 0) $notificationParts[] = $supplierOrderTotal.' '.($supplierOrderTotal === 1 ? 'encomenda pendente' : 'encomendas pendentes');
 
             $view->with([
                 'canViewDamageNotifications' => $canViewDamageNotifications,
                 'canViewDebtNotifications' => $canViewDebtNotifications,
+                'canViewSupplierOrderNotifications' => $canViewSupplierOrderNotifications,
+                'pendingSupplierOrders' => $pendingSupplierOrders,
+                'pendingSupplierOrderTotal' => $supplierOrderTotal,
                 'pendingDamageProducts' => $pendingDamageProducts,
                 'pendingDamageTotal' => $damageTotal,
                 'pendingStandDebts' => $pendingStandDebts,
                 'pendingStandDebtTotal' => $debtTotal,
-                'notificationTotal' => $damageTotal + $debtTotal,
+                'notificationTotal' => $damageTotal + $debtTotal + $supplierOrderTotal,
                 'notificationLabel' => 'Notificações'.($notificationParts ? ': '.implode(' · ', $notificationParts) : ''),
             ]);
         });

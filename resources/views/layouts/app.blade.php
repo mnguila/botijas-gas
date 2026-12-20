@@ -51,7 +51,7 @@
         <header class="topbar">
             <div class="topbar-left"><button class="menu-toggle" type="button" data-menu-toggle aria-label="Abrir menu" aria-controls="app-sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button><div class="topbar-heading"><span>BOTIJA POS <span class="topbar-separator">/</span> @yield('title')</span><strong>@yield('title')</strong></div></div>
             <div class="topbar-right"><span class="topbar-date">{{ now()->format('d/m/Y') }}</span>
-                @if($canViewDamageNotifications || $canViewDebtNotifications)
+                @if($canViewDamageNotifications || $canViewDebtNotifications || $canViewSupplierOrderNotifications)
                     <details class="topbar-notifications" data-notifications>
                         <summary aria-label="{{ $notificationLabel }}" title="Notificações">
                             <svg aria-hidden="true"><use href="#i-bell"/></svg>
@@ -66,7 +66,7 @@
                                     <li><span>{{ $product->label }}</span><strong>{{ number_format($product->damaged_quantity, 0, ',', '.') }}</strong></li>
                                 @endforeach</ul>
                                 <a href="{{ route('damages.index') }}">Ver botijas avariadas</a>
-                            @elseif($canViewDamageNotifications && $pendingStandDebtTotal === 0)
+                            @elseif($canViewDamageNotifications && $notificationTotal === 0)
                                 <p>Não há botijas avariadas pendentes de reposição.</p>
                             @endif
                             @if($pendingStandDebtTotal > 0)
@@ -76,8 +76,19 @@
                                     <li><span>{{ $debt->location?->name ?? 'Banca removida' }} · {{ $debt->product?->label ?? 'Produto removido' }}</span><strong>{{ number_format($debt->debt_quantity, 0, ',', '.') }}</strong></li>
                                 @endforeach</ul>
                                 <a href="{{ route('daily-closings.index') }}">Ver fechos das bancas</a>
-                            @elseif($canViewDebtNotifications && $pendingDamageTotal === 0 && !$canViewDamageNotifications)
+                            @elseif($canViewDebtNotifications && $notificationTotal === 0 && !$canViewDamageNotifications)
                                 <p>Não há botijas em dívida nas bancas.</p>
+                            @endif
+                            @if($pendingSupplierOrderTotal > 0)
+                                <h3>Encomendas ao fornecedor</h3>
+                                <p><b>{{ $pendingSupplierOrderTotal }}</b> {{ $pendingSupplierOrderTotal === 1 ? 'encomenda aguarda' : 'encomendas aguardam' }} envio ou receção.</p>
+                                <ul>@foreach($pendingSupplierOrders as $order)
+                                    @php($outstanding = $order->items->sum(fn ($item) => $item->quantity - $item->received_quantity))
+                                    <li><a href="{{ route('supplier-orders.show', $order) }}">Encomenda #{{ $order->id }} · {{ $order->status === 'draft' ? 'por enviar' : 'por receber' }}</a><strong>{{ number_format($outstanding, 0, ',', '.') }}</strong></li>
+                                @endforeach</ul>
+                                <a href="{{ route('supplier-orders.index') }}">Ver encomendas</a>
+                            @elseif($canViewSupplierOrderNotifications && $notificationTotal === 0 && !$canViewDamageNotifications && !$canViewDebtNotifications)
+                                <p>Não há encomendas pendentes.</p>
                             @endif
                         </div>
                     </details>

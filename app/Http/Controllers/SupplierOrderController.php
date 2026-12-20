@@ -1,0 +1,135 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Product;
+use App\Models\SupplierOrder;
+use App\Models\SupplierOrderItem;
+use App\Services\InventoryBalances;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class SupplierOrderController extends Controller
+{
+    public function index(InventoryBalances $balances)
+    {
+        $products = Product::orderBy('brand')->orderBy('weight_kg')->get()
+            ->map(fn (Product $product) => ['product' => $product, 'available' => $balances->centralEmptyQuantity($product)])
+            ->filter(fn (array $row) => $row['available'] > 0)->values();
+        $orders = SupplierOrder::with(['createdBy', 'items'])->latest()->paginate(20);
+        $openCount = SupplierOrder::whereIn('status', ['draft', 'sent', 'partial'])->count();
+        $pending = SupplierOrderItem::whereHas('order', fn ($query) => $query->whereIn('status', ['sent', 'partial']))
+            ->selectRaw('COALESCE(SUM(quantity - received_quantity), 0) as pending')->value('pending');
+
+        return view('supplier-orders.index', compact('products', 'orders', 'pending', 'openCount'));
+    }
+
+    public function store(Request $request)
+    {
+        $data = $request->validate([
+            'quantities' => ['required', 'array'],
+            'quantities.*' => ['required', 'integer', 'min:0', 'max:1000000000'],
+        ]);
+        $quantities = collect($data['quantities'])->filter(fn ($quantity) => (int) $quantity > 0);
+        if ($quantities->isEmpty()) {
+            throw ValidationException::withMessages(['quantities' => 'Indique a quantidade de pelo menos um produto.']);
+        }
+        $ids = $quantities->keys();
+        if ($ids->count() !== Product::whereIn('id', $ids)->count()) {
+            throw ValidationException::withMessages(['quantities' => 'Foi indicado um produto inexistente ou arquivado.']);
+        }
+
+        $order = DB::transaction(function () use ($request, $data, $quantities) {
+            $order = SupplierOrder::create([
+                'status' => 'draft',
+                'created_by_user_id' => $request->user()->id,
+            ]);
+            foreach ($quantities as $productId => $quantity) {
+                $order->items()->create(['product_id' => (int) $productId, 'quantity' => (int) $quantity, 'received_quantity' => 0]);
+            }
+
+            return $order;
+        });
+
+        return redirect()->route('supplier-orders.show', $order)->with('success', 'Encomenda criada. Confirme o envio quando as botijas vazias saírem do armazém.');
+    }
+
+    public function show(SupplierOrder $order)
+    {
+        $order->load(['createdBy', 'sentBy', 'items.product', 'items.receipts.createdBy']);
+
+        return view('supplier-orders.show', compact('order'));
+    }
+
+    public function print(SupplierOrder $order)
+    {
+        abort_if($order->status === 'cancelled', 409, 'Não é possível imprimir uma encomenda cancelada.');
+        $order->load(['createdBy', 'items.product']);
+
+        return response()->view('supplier-orders.print', compact('order'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function send(Request $request, SupplierOrder $order, InventoryBalances $balances)
+    {
+        DB::transaction(function () use ($request, $order, $balances) {
+            $order = SupplierOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($order->status !== 'draft') {
+                throw ValidationException::withMessages(['order' => 'Esta encomenda já foi enviada ou cancelada.']);
+            }
+            foreach ($order->items()->orderBy('product_id')->get() as $item) {
+                $product = $balances->lockProduct($item->product_id);
+                if ($balances->centralEmptyQuantity($product) < $item->quantity) {
+                    throw ValidationException::withMessages(['order' => "Não existem botijas vazias suficientes no armazém para {$product->label}. Atualize o estoque antes de enviar."]);
+                }
+            }
+            $order->update(['status' => 'sent', 'sent_at' => now(), 'sent_by_user_id' => $request->user()->id]);
+        });
+
+        return back()->with('success', 'Envio registado. As botijas vazias estão agora no fornecedor.');
+    }
+
+    public function receive(Request $request, SupplierOrder $order, SupplierOrderItem $item, InventoryBalances $balances)
+    {
+        $data = $request->validate(['quantity' => ['required', 'integer', 'min:1', 'max:1000000000']]);
+        DB::transaction(function () use ($request, $order, $item, $data, $balances) {
+            $order = SupplierOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if (! in_array($order->status, ['sent', 'partial'], true)) {
+                throw ValidationException::withMessages(['quantity' => 'Esta encomenda não tem botijas pendentes de receção.']);
+            }
+            $item = $order->items()->whereKey($item->id)->lockForUpdate()->firstOrFail();
+            $quantity = (int) $data['quantity'];
+            if ($quantity > $item->quantity - $item->received_quantity) {
+                throw ValidationException::withMessages(['quantity' => 'A quantidade excede as botijas pendentes deste produto.']);
+            }
+            $product = $balances->lockProduct($item->product_id, true);
+            if ($product->quantity > 1000000000 - $quantity || $product->empty_quantity < $quantity) {
+                throw ValidationException::withMessages(['quantity' => 'Não é possível atualizar os saldos deste produto.']);
+            }
+            $product->increment('quantity', $quantity);
+            $product->decrement('empty_quantity', $quantity);
+            $item->increment('received_quantity', $quantity);
+            $item->receipts()->create([
+                'quantity' => $quantity, 'created_by_user_id' => $request->user()->id, 'received_at' => now(),
+            ]);
+            $hasPending = $order->items()->whereColumn('received_quantity', '<', 'quantity')->exists();
+            $order->update(['status' => $hasPending ? 'partial' : 'received', 'received_at' => $hasPending ? null : now()]);
+        });
+
+        return back()->with('success', 'Receção registada. As botijas recebidas entraram no estoque com gás do armazém central.');
+    }
+
+    public function cancel(SupplierOrder $order)
+    {
+        DB::transaction(function () use ($order) {
+            $order = SupplierOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($order->status !== 'draft') {
+                throw ValidationException::withMessages(['order' => 'Só é possível cancelar uma encomenda que ainda não foi enviada.']);
+            }
+            $order->update(['status' => 'cancelled', 'cancelled_at' => now()]);
+        });
+
+        return redirect()->route('supplier-orders.index')->with('success', 'Encomenda cancelada. O estoque não foi alterado.');
+    }
+}
