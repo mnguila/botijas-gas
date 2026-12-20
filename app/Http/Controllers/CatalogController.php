@@ -125,6 +125,42 @@ class CatalogController extends Controller
         return back()->with('success', 'Quantidade adicionada ao estoque.');
     }
 
+    public function correctProductStock(Request $request, Product $product, InventoryBalances $balances)
+    {
+        $data = $request->validate([
+            'stock_kind' => ['required', Rule::in(['full', 'empty'])],
+            'quantity_removed' => ['required', 'integer', 'min:1', 'max:1000000000'],
+            'reason' => ['required', 'string', 'min:5', 'max:255'],
+        ]);
+
+        DB::transaction(function () use ($request, $product, $balances, $data) {
+            $product = $balances->lockProduct($product->id);
+            $empty = $data['stock_kind'] === 'empty';
+            $available = $empty ? $balances->centralEmptyQuantity($product) : $balances->centralQuantity($product);
+            $quantity = (int) $data['quantity_removed'];
+            if ($available < $quantity) {
+                throw ValidationException::withMessages(['quantity_removed' => 'A correção excede as botijas disponíveis no armazém central. Verifique vendas, alocações, avarias e encomendas antes de corrigir.']);
+            }
+            $column = $empty ? 'empty_quantity' : 'quantity';
+            $before = (int) $product->{$column};
+            $product->decrement($column, $quantity);
+            ProductStockEntry::create([
+                'product_id' => $product->id,
+                'created_by_user_id' => $request->user()->id,
+                'quantity_added' => 0,
+                'quantity_removed' => $quantity,
+                'damaged_quantity_added' => 0,
+                'quantity_before' => $before,
+                'quantity_after' => $before - $quantity,
+                'source' => 'correction',
+                'stock_kind' => $data['stock_kind'],
+                'note' => trim($data['reason']),
+            ]);
+        });
+
+        return redirect()->route('products.index')->with('success', 'Excesso de estoque corrigido. O lançamento original e o motivo da correção permanecem no histórico.');
+    }
+
     private function recordStockEntry(Product $product, int $quantity, string $stockKind, string $source, ?string $note, int $userId): void
     {
         $column = $stockKind === 'empty' ? 'empty_quantity' : 'quantity';
@@ -151,7 +187,7 @@ class CatalogController extends Controller
         DB::transaction(function () use ($product) {
             $product = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
             if ($product->stockEntries()->exists()) {
-                throw ValidationException::withMessages(['product' => 'Este produto tem histórico de entradas e saldo inicial e não pode ser apagado.']);
+                throw ValidationException::withMessages(['product' => 'Este produto tem histórico de movimentos de estoque e não pode ser apagado.']);
             }
             if ($product->quantity > 0 || $product->empty_quantity > 0) {
                 throw ValidationException::withMessages(['product' => 'Este produto ainda tem botijas em estoque e não pode ser apagado.']);

@@ -264,6 +264,7 @@ button.item-add{margin:11px 0 0;padding:7px 0;background:transparent;border:0;co
 .sale-confirm-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:24px}
 .sale-confirm-actions button{min-height:42px;margin:0;padding:10px 16px;border-radius:9px;font-size:12px;font-weight:800;cursor:pointer}
 .stock-dialog{width:min(500px,calc(100% - 32px))}.stock-dialog-fields{grid-template-columns:1fr;gap:14px;margin-top:20px}.stock-dialog-fields label{display:block}.stock-dialog-fields input,.stock-dialog-fields select{width:100%;margin-top:7px}.stock-dialog .stock-dialog-help{margin-top:16px;font-size:12px}.stock-dialog-errors{margin-top:16px;padding:10px 12px;border:1px solid #f1c8c1;border-radius:8px;background:#fff2ef;color:#a74538;font-size:12px}
+.stock-correction-negative{display:block;color:#aa503c}.table-actions .smallbtn.secondary{background:#e9f2ef;color:#276a5c;box-shadow:none}.table-actions .smallbtn.secondary:hover{background:#d8eae2}
 .sale-confirm-back{border:1px solid #d8e6e3;background:#fff;color:#45636a}.sale-confirm-back:hover{background:#f0f6f4}
 .sale-confirm-submit{border:1px solid #0c9b7e;background:#0c9b7e;color:#fff}.sale-confirm-submit:hover{background:#087f69}.sale-confirm-submit:disabled{opacity:.55;cursor:not-allowed}
 .cancel-sale-reason{display:block;margin-top:20px;color:#45636a;font-size:12px;font-weight:700}.cancel-sale-reason textarea{display:block;width:100%;min-height:112px;margin-top:8px;resize:vertical}

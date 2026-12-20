@@ -61,11 +61,14 @@
                 <td class="num">{{ (float) $product->reseller_price > 0 ? number_format($product->reseller_price, 2, ',', '.').' MT' : 'Por definir' }}</td>
                 <td class="num">{{ (float) $product->unit_price > 0 ? number_format($product->unit_price, 2, ',', '.').' MT' : 'Por definir' }}</td>
                 <td class="num">{{ (float) $product->unit_no_exchange_price > 0 ? number_format($product->unit_no_exchange_price, 2, ',', '.').' MT' : 'Por definir' }}</td>
-                <td><button class="smallbtn" type="button" data-stock-open data-stock-id="{{ $product->id }}" data-stock-label="{{ $product->label }}" data-stock-action="{{ route('products.stock.add', $product) }}">Adicionar estoque</button></td>
+                <td><div class="table-actions">
+                    <button class="smallbtn" type="button" data-stock-open data-stock-id="{{ $product->id }}" data-stock-label="{{ $product->label }}" data-stock-action="{{ route('products.stock.add', $product) }}">Adicionar estoque</button>
+                    <button class="smallbtn secondary" type="button" data-correction-open data-correction-id="{{ $product->id }}" data-correction-label="{{ $product->label }}" data-correction-action="{{ route('products.stock.correct', $product) }}" data-correction-full="{{ max(0, $centralAvailable[$product->id]) }}" data-correction-empty="{{ max(0, $centralEmpty[$product->id]) }}">Corrigir excesso</button>
+                </div></td>
                 <td><div class="table-actions product-actions">
                     <a class="small-link" href="{{ route('products.edit', $product) }}">Editar</a>
                     @if($product->stock_entries_exists || $product->quantity > 0 || $product->empty_quantity > 0)
-                        <span class="muted" title="Só é possível apagar produtos sem estoque e sem histórico de entradas">Não pode apagar</span>
+                        <span class="muted" title="Só é possível apagar produtos sem estoque e sem histórico de movimentos">Não pode apagar</span>
                     @else
                         <form method="post" action="{{ route('products.destroy', $product) }}" onsubmit="return confirm('Apagar {{ $product->label }}? O produto ficará guardado no histórico.');">@csrf @method('DELETE')<button class="smallbtn danger" type="submit">Apagar</button></form>
                     @endif
@@ -98,19 +101,39 @@
     </form>
 </dialog>
 
+<dialog class="sale-confirm-dialog stock-dialog" id="stock-correction-dialog" aria-labelledby="stock-correction-title">
+    <form method="post" class="sale-confirm-dialog-content" id="stock-correction-form">@csrf
+        <input type="hidden" name="stock_correction_product_id" id="stock-correction-product-id">
+        <span class="section-eyebrow">Ajuste auditável do armazém</span>
+        <h2 id="stock-correction-title">Corrigir excesso de estoque</h2>
+        <p class="muted" id="stock-correction-product"></p>
+        @if($errors->any() && old('stock_correction_product_id'))
+            <div class="stock-dialog-errors" role="alert">{{ $errors->first() }}</div>
+        @endif
+        <p class="muted">Use esta opção quando foram registadas mais botijas do que existem fisicamente. O lançamento original continuará no histórico.</p>
+        <div class="fields stock-dialog-fields">
+            <label>Tipo de botija<select name="stock_kind" id="correction-kind" required><option value="">Selecione o tipo</option><option value="full">Com gás</option><option value="empty">Vazia</option></select></label>
+            <label>Quantidade a retirar<input type="number" name="quantity_removed" id="correction-quantity" min="1" max="1000000000" required></label>
+            <label>Motivo da correção<input name="reason" id="correction-reason" minlength="5" maxlength="255" placeholder="Ex.: Saldo inicial lançado acima do inventário físico" required></label>
+        </div>
+        <p class="muted stock-dialog-help" id="correction-available"></p>
+        <div class="sale-confirm-actions"><button type="button" class="sale-confirm-back" data-correction-close>Cancelar</button><button type="submit" class="sale-confirm-submit">Confirmar correção</button></div>
+    </form>
+</dialog>
+
 <section class="panel">
-    <h2>Histórico de entradas e saldo inicial</h2>
+    <h2>Histórico de movimentos de estoque</h2>
     <div class="tablewrap"><table>
-        <thead><tr><th>Data</th><th>Produto</th><th class="num">Quantidade adicionada</th><th class="num">Stock anterior</th><th class="num">Stock depois</th><th>Registado por</th><th>Observação</th></tr></thead>
+        <thead><tr><th>Data</th><th>Produto</th><th class="num">Movimento</th><th class="num">Stock anterior</th><th class="num">Stock depois</th><th>Registado por</th><th>Observação</th></tr></thead>
         <tbody>@forelse($stockEntries as $entry)<tr>
             <td>{{ $entry->created_at->format('d/m/Y H:i') }}</td>
             <td>{{ $entry->product?->label ?? 'Produto removido #'.$entry->product_id }} · {{ $entry->stock_kind === 'empty' ? 'vazias' : 'com gás' }}@if($entry->product?->trashed()) <span class="pill">Arquivado</span>@endif</td>
-            <td class="num">+{{ number_format($entry->quantity_added, 0, ',', '.') }}</td>
+            <td class="num">@if($entry->source === 'correction')<strong class="stock-correction-negative">−{{ number_format($entry->quantity_removed, 0, ',', '.') }}</strong><small class="sale-date">Correção</small>@else+{{ number_format($entry->quantity_added, 0, ',', '.') }}@endif</td>
             <td class="num">{{ number_format($entry->quantity_before, 0, ',', '.') }}</td>
             <td class="num">{{ number_format($entry->quantity_after, 0, ',', '.') }}</td>
             <td>{{ $entry->createdBy?->name ?? '—' }}</td>
             <td>{{ $entry->note ?? ($entry->source === 'initial' ? 'Estoque inicial' : '—') }}</td>
-        </tr>@empty<tr><td colspan="7" class="muted">Ainda não há entradas registadas.</td></tr>@endforelse</tbody>
+        </tr>@empty<tr><td colspan="7" class="muted">Ainda não há movimentos registados.</td></tr>@endforelse</tbody>
     </table></div>
     @if($stockEntries->hasPages())
         <nav class="history-pages" aria-label="Páginas do histórico">
@@ -172,6 +195,44 @@
             quantity: @json(old('quantity_added')),
             note: @json(old('note')),
         });
+    @endif
+})();
+(() => {
+    const dialog = document.getElementById('stock-correction-dialog');
+    const form = document.getElementById('stock-correction-form');
+    const kind = document.getElementById('correction-kind');
+    const quantity = document.getElementById('correction-quantity');
+    const reason = document.getElementById('correction-reason');
+    const available = document.getElementById('correction-available');
+    let selectedButton = null;
+    const updateAvailable = () => {
+        const balance = Number(kind.value === 'full' ? selectedButton?.dataset.correctionFull : kind.value === 'empty' ? selectedButton?.dataset.correctionEmpty : 0);
+        quantity.max = kind.value ? String(balance) : '1000000000';
+        available.textContent = kind.value ? `${balance.toLocaleString('pt-MZ')} botijas deste tipo disponíveis para correção no armazém central.` : '';
+    };
+    const open = (button, values = {}) => {
+        selectedButton = button;
+        form.reset();
+        form.action = button.dataset.correctionAction;
+        document.getElementById('stock-correction-product-id').value = button.dataset.correctionId;
+        document.getElementById('stock-correction-product').textContent = button.dataset.correctionLabel;
+        kind.value = values.kind || '';
+        quantity.value = values.quantity || '';
+        reason.value = values.reason || '';
+        updateAvailable();
+        dialog.showModal();
+        kind.focus();
+    };
+    document.querySelectorAll('[data-correction-open]').forEach(button => button.addEventListener('click', () => open(button)));
+    kind.addEventListener('change', updateAvailable);
+    dialog.querySelector('[data-correction-close]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    form.addEventListener('submit', event => {
+        if (!confirm(`Confirmar a retirada de ${quantity.value} botijas do estoque de ${selectedButton.dataset.correctionLabel}?`)) event.preventDefault();
+    });
+    @if($errors->any() && old('stock_correction_product_id'))
+        const previousButton = document.querySelector('[data-correction-id="{{ (int) old('stock_correction_product_id') }}"]');
+        if (previousButton) open(previousButton, {kind: @json(old('stock_kind')), quantity: @json(old('quantity_removed')), reason: @json(old('reason'))});
     @endif
 })();
 </script>

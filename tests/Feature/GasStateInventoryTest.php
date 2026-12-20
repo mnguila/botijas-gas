@@ -82,8 +82,8 @@ class GasStateInventoryTest extends TestCase
         preg_match('/<h2>Produtos registados<\/h2>.*?<tbody>(.*?)<\/tbody>/s', $response->getContent(), $rows);
         $this->assertSame(1, substr_count($rows[1], '<tr>'));
         $this->assertSame(1, substr_count($rows[1], 'data-stock-open'));
-        $this->assertSame(1, substr_count($response->getContent(), 'name="stock_kind"'));
-        $response->assertSee('Adicionar estoque')->assertSee('Com gás')->assertSee('Vazia');
+        $this->assertSame(2, substr_count($response->getContent(), 'name="stock_kind"'));
+        $response->assertSee('Adicionar estoque')->assertSee('Corrigir excesso')->assertSee('Com gás')->assertSee('Vazia');
 
         $this->post('/products/'.$product->id.'/stock', ['stock_kind' => 'empty', 'quantity_added' => 2])
             ->assertSessionHas('success');

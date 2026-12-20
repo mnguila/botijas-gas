@@ -36,6 +36,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/products/{product}/edit', [CatalogController::class, 'editProduct'])->name('products.edit');
         Route::patch('/products/{product}', [CatalogController::class, 'updateProduct'])->name('products.update');
         Route::post('/products/{product}/stock', [CatalogController::class, 'addProductStock'])->name('products.stock.add');
+        Route::post('/products/{product}/stock/corrections', [CatalogController::class, 'correctProductStock'])->name('products.stock.correct');
         Route::delete('/products/{product}', [CatalogController::class, 'destroyProduct'])->name('products.destroy');
         Route::patch('/products/{product}/restore', [CatalogController::class, 'restoreProduct'])->name('products.restore');
     });
