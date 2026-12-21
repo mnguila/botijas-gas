@@ -42,6 +42,7 @@ class DashboardController extends Controller
             'sales.unit.create', 'sales.wholesale.create', 'sales.closings.manage',
             'sales.history.view', 'allocations.manage', 'products.manage',
         ])->contains(fn (string $permission) => $user->hasPermission($permission));
+        $canViewStandRevenue = $canViewStandOverview && $user->hasPermission('dashboard.stands.sales.view');
         $standOverview = collect();
         if ($canViewStandOverview) {
             $stands = Location::where('kind', 'physical')->where('is_sales_point', true)
@@ -50,23 +51,23 @@ class DashboardController extends Controller
             $dayStart = $today->format('Y-m-d H:i:s');
             $dayEnd = $today->addDay()->format('Y-m-d H:i:s');
             $standIds = $stands->pluck('id');
-            $salesToday = ProductSale::where('channel', 'unit')->whereIn('location_id', $standIds)
+            $salesToday = $canViewStandRevenue ? ProductSale::where('channel', 'unit')->whereIn('location_id', $standIds)
                 ->whereNull('cancelled_at')
                 ->whereHas('order', fn ($orders) => $orders->whereNull('cancelled_at'))
                 ->where('sold_at', '>=', $dayStart)->where('sold_at', '<', $dayEnd)
                 ->get(['location_id', 'quantity', 'unit_price'])->groupBy('location_id')
                 ->map(fn ($sales) => $sales->sum(fn (ProductSale $sale) =>
-                    $sale->quantity * (int) round((float) $sale->unit_price * 100)));
-            $refundsToday = StockDamageEvent::where('kind', 'refund')->whereIn('location_id', $standIds)
+                    $sale->quantity * (int) round((float) $sale->unit_price * 100))) : collect();
+            $refundsToday = $canViewStandRevenue ? StockDamageEvent::where('kind', 'refund')->whereIn('location_id', $standIds)
                 ->whereNull('cancelled_at')
                 ->whereHas('saleItem', fn ($sales) => $sales->where('channel', 'unit')
                     ->whereHas('order', fn ($orders) => $orders->whereNull('cancelled_at')))
                 ->where('created_at', '>=', $dayStart)->where('created_at', '<', $dayEnd)
                 ->get(['location_id', 'refund_cents'])->groupBy('location_id')
-                ->map(fn ($refunds) => $refunds->sum('refund_cents'));
+                ->map(fn ($refunds) => $refunds->sum('refund_cents')) : collect();
             $stocksByStand = ProductStandStock::with('product')->whereIn('location_id', $stands->pluck('id'))
                 ->get()->groupBy('location_id');
-            $standOverview = $stands->map(function (Location $stand) use ($stocksByStand, $salesToday, $refundsToday) {
+            $standOverview = $stands->map(function (Location $stand) use ($stocksByStand, $salesToday, $refundsToday, $canViewStandRevenue) {
                 $stocks = $stocksByStand->get($stand->id, collect());
                 $available = $stocks->sum(fn (ProductStandStock $stock) => max(0, $stock->available_quantity));
                 $empty = $stocks->sum('empty_quantity');
@@ -78,7 +79,7 @@ class DashboardController extends Controller
                     'empty' => $empty,
                     'damaged' => $damaged,
                     'total' => $available + $empty + $damaged,
-                    'daily_revenue_cents' => (int) ($salesToday->get($stand->id, 0) - $refundsToday->get($stand->id, 0)),
+                    'daily_revenue_cents' => $canViewStandRevenue ? (int) ($salesToday->get($stand->id, 0) - $refundsToday->get($stand->id, 0)) : null,
                     'stocks' => $stocks->filter(fn (ProductStandStock $stock) => $stock->quantity > 0 || $stock->empty_quantity > 0)
                         ->sortBy(fn (ProductStandStock $stock) => $stock->product?->label)->values(),
                 ];
@@ -140,7 +141,7 @@ class DashboardController extends Controller
         $dailySalesQuantity = $salesMetrics === null ? null
             : collect($visibleSalesChannels)->sum(fn (string $channel) => $salesMetrics[$channel]['today_quantity']);
         return view('dashboard.index', compact(
-            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'totalUnits', 'productCount', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'canViewDailyExpenses', 'canViewMonthlyExpenses', 'canOpenExpenses', 'dailyExpenseCents', 'monthlyExpenseCents', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'standOverview'
+            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'totalUnits', 'productCount', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'canViewDailyExpenses', 'canViewMonthlyExpenses', 'canOpenExpenses', 'dailyExpenseCents', 'monthlyExpenseCents', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'canViewStandRevenue', 'standOverview'
         ));
     }
 

@@ -2,7 +2,7 @@
 @section('title', 'Produtos')
 @section('content')
 <div class="operations-heading"><div><span class="section-eyebrow">Catálogo</span><h2 class="page-title">Produtos</h2></div>
-    <div class="product-page-actions"><a class="small-link product-create-link" href="{{ route('products.create') }}">Adicionar produto</a><a class="small-link stock-report-link" href="{{ route('products.stock.report') }}">Imprimir relatório de estoque</a></div>
+    <div class="product-page-actions"><a class="small-link product-create-link" href="{{ route('products.create') }}">Adicionar produto</a>@if(auth()->user()->hasPermission('documents.print'))<a class="small-link stock-report-link" href="{{ route('products.stock.report') }}">Imprimir relatório de estoque</a>@endif</div>
 </div>
 <p class="page-subtitle">Consulte os saldos de botijas com gás e vazias. As avarias são acompanhadas no menu Botijas avariadas.</p>
 <div class="daily-closure-summary product-warehouse-summary" aria-label="Botijas físicas no armazém central">

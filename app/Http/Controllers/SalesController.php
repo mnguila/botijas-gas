@@ -356,7 +356,7 @@ class SalesController extends Controller
             'location_id' => ['nullable', 'integer', Rule::exists('locations', 'id')->where('kind', 'warehouse')->where('is_sales_point', true)->where('is_active', true)],
             'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'id')->where('is_active', true)],
             'note' => ['nullable', 'string', 'max:255'],
-            'generate_delivery_guide' => ['sometimes', 'boolean'],
+            'generate_delivery_guide' => ['sometimes', 'boolean', Rule::prohibitedIf(! $request->user()->hasPermission('documents.print'))],
         ]);
         $assignedPoint = $request->user()->is_super_admin ? null : $request->user()->salesLocation;
         if (! $request->user()->is_super_admin && ! $assignedPoint && empty($data['location_id'])) {

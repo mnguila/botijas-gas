@@ -33,7 +33,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::middleware('permission:products.manage')->group(function () {
         Route::get('/products', [CatalogController::class, 'products'])->name('products.index');
         Route::get('/products/create', [CatalogController::class, 'createProduct'])->name('products.create');
-        Route::get('/products/stock-report.pdf', [CatalogController::class, 'stockReport'])->name('products.stock.report');
+        Route::get('/products/stock-report.pdf', [CatalogController::class, 'stockReport'])->middleware('permission:documents.print')->name('products.stock.report');
         Route::post('/products', [CatalogController::class, 'storeProduct'])->name('products.store');
         Route::get('/products/{product}/edit', [CatalogController::class, 'editProduct'])->name('products.edit');
         Route::patch('/products/{product}', [CatalogController::class, 'updateProduct'])->name('products.update');
@@ -58,11 +58,10 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::middleware('permission:supplier-orders.request,supplier-orders.warehouse')->group(function () {
         Route::get('/supplier-orders', [SupplierOrderController::class, 'index'])->name('supplier-orders.index');
         Route::get('/supplier-orders/{order}', [SupplierOrderController::class, 'show'])->name('supplier-orders.show');
-        Route::get('/supplier-orders/{order}/print', [SupplierOrderController::class, 'print'])->name('supplier-orders.print');
+        Route::get('/supplier-orders/{order}/print', [SupplierOrderController::class, 'print'])->middleware('permission:documents.print')->name('supplier-orders.print');
     });
     Route::post('/supplier-orders', [SupplierOrderController::class, 'store'])->middleware('permission:supplier-orders.request')->name('supplier-orders.store');
     Route::post('/supplier-orders/{order}/cancel', [SupplierOrderController::class, 'cancel'])->middleware('permission:supplier-orders.request')->name('supplier-orders.cancel');
-    Route::post('/supplier-orders/{order}/send', [SupplierOrderController::class, 'send'])->middleware('permission:supplier-orders.warehouse')->name('supplier-orders.send');
     Route::post('/supplier-orders/{order}/items/{item}/receipts', [SupplierOrderController::class, 'receive'])->middleware('permission:supplier-orders.warehouse')->name('supplier-orders.receive');
     Route::get('/damages', [StockDamageController::class, 'index'])->middleware('permission:damages.central.manage')->name('damages.index');
     Route::post('/damages', [StockDamageController::class, 'store'])->middleware('permission:damages.central.manage')->name('damages.store');
@@ -81,16 +80,16 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/sales/{sale}/return', [SalesController::class, 'returnDamaged'])->name('sales.return');
         Route::get('/sales/{sale}/cancel', [SalesController::class, 'confirmCancel'])->name('sales.cancel.confirm');
         Route::post('/sales/{sale}/cancel', [SalesController::class, 'cancel'])->name('sales.cancel');
-        Route::get('/sales/{sale}/delivery-guide', [SalesController::class, 'deliveryGuide'])->middleware('permission:sales.wholesale.create')->name('sales.delivery-guide');
+        Route::get('/sales/{sale}/delivery-guide', [SalesController::class, 'deliveryGuide'])->middleware('permission:sales.wholesale.create', 'permission:documents.print')->name('sales.delivery-guide');
     });
     Route::middleware('permission:sales.closings.manage')->group(function () {
         Route::get('/daily-closings', [DailyStandClosureController::class, 'index'])->name('daily-closings.index');
-        Route::get('/daily-closings/print', [DailyStandClosureController::class, 'printReport'])->name('daily-closings.print');
+        Route::get('/daily-closings/print', [DailyStandClosureController::class, 'printReport'])->middleware('permission:documents.print')->name('daily-closings.print');
         Route::post('/daily-closings', [DailyStandClosureController::class, 'store'])->name('daily-closings.store');
         Route::post('/daily-closings/{closure}/cancel', [DailyStandClosureController::class, 'cancel'])->name('daily-closings.cancel');
     });
     Route::get('/sales/history', [SalesController::class, 'history'])->middleware('permission:sales.history.view')->name('sales.history');
-    Route::get('/sales/history/pdf', [SalesController::class, 'historyPdf'])->middleware('permission:sales.history.view')->name('sales.history.pdf');
+    Route::get('/sales/history/pdf', [SalesController::class, 'historyPdf'])->middleware('permission:sales.history.view', 'permission:documents.print')->name('sales.history.pdf');
     Route::middleware('permission:sales.points.assign')->group(function () {
         Route::get('/sales/points', [SalesPointAssignmentController::class, 'index'])->name('sales.points.index');
         Route::patch('/sales/points/{user}', [SalesPointAssignmentController::class, 'update'])->name('sales.points.update');

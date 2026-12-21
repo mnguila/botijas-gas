@@ -19,7 +19,7 @@
             <label>Data de referência<input type="date" name="date" value="{{ $period['date'] }}"></label>
             <label>Posto de venda<select name="location_id"><option value="">Todos os postos</option>@foreach($points as $point)<option value="{{ $point->id }}" @selected($selectedPoint?->id === $point->id)>{{ $point->name }}</option>@endforeach</select></label>
         </div>
-        <div class="form-actions"><button type="submit">Consultar vendas</button><a class="small-link" href="{{ route('sales.history.pdf', array_filter(['period' => $period['key'], 'date' => $period['date'], 'location_id' => $selectedPoint?->id])) }}">Exportar este período em PDF ↓</a></div>
+        <div class="form-actions"><button type="submit">Consultar vendas</button>@if(auth()->user()->hasPermission('documents.print'))<a class="small-link" href="{{ route('sales.history.pdf', array_filter(['period' => $period['key'], 'date' => $period['date'], 'location_id' => $selectedPoint?->id])) }}">Exportar este período em PDF ↓</a>@endif</div>
     </form>
     <p class="muted">A semana começa na segunda-feira. Os valores são líquidos: reembolsos são descontados na data em que ocorreram. Vendas canceladas ficam de fora. O resumo por posto usa a data de referência. As despesas aprovadas são um total da empresa.</p>
 </section>

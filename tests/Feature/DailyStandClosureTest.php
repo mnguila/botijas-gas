@@ -84,6 +84,10 @@ class DailyStandClosureTest extends TestCase
         $clerk->directPermissions()->attach(Permission::firstOrCreate(
             ['key' => 'sales.closings.manage'], ['label' => config('access.permissions')['sales.closings.manage']]
         ));
+        $this->actingAs($clerk)->get('/daily-closings/print?date='.$date)->assertForbidden();
+        $clerk->directPermissions()->attach(Permission::firstOrCreate(
+            ['key' => 'documents.print'], ['label' => config('access.permissions')['documents.print']]
+        ));
         $this->actingAs($clerk)->get('/daily-closings/print?date='.$date)->assertOk()
             ->assertViewHas('totalCents', 96000)
             ->assertDontSee('Armazém central · Vendas a grosso');

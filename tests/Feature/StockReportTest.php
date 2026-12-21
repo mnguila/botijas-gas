@@ -53,6 +53,9 @@ class StockReportTest extends TestCase
             'damaged_quantity' => 0, 'purchase_price' => 100]);
         $this->actingAs($user)->get('/products/stock-report.pdf')->assertForbidden();
         $user->directPermissions()->attach(Permission::firstOrCreate(['key' => 'products.manage'], ['label' => 'Gerir produtos']));
+        $this->get('/products')->assertDontSee('Imprimir relatório de estoque');
+        $this->get('/products/stock-report.pdf')->assertForbidden();
+        $user->directPermissions()->attach(Permission::firstOrCreate(['key' => 'documents.print'], ['label' => 'Imprimir documentos e relatórios']));
         $pdf = $this->get('/products/stock-report.pdf')->assertOk()->getContent();
         $this->assertStringNotContainsString('INVEST.', $pdf);
         $this->assertStringNotContainsString('500,00 MT', $pdf);

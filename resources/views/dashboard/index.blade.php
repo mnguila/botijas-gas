@@ -63,7 +63,7 @@
                     <span class="metric-label">{{ $row['location']->name }}</span>
                     <strong>{{ number_format($row['total'], 0, ',', '.') }} <small>botijas</small></strong>
                     <span class="metric-help">{{ number_format($row['available'], 0, ',', '.') }} disponíveis · {{ number_format($row['empty'], 0, ',', '.') }} vazias · {{ number_format($row['damaged'], 0, ',', '.') }} avariadas</span>
-                    <div class="dashboard-bank-sales"><span>Vendas de hoje</span><strong>{{ number_format($row['daily_revenue_cents'] / 100, 2, ',', '.') }} MT</strong></div>
+                    @if($canViewStandRevenue)<div class="dashboard-bank-sales"><span>Vendas de hoje</span><strong>{{ number_format($row['daily_revenue_cents'] / 100, 2, ',', '.') }} MT</strong></div>@endif
                     @if($row['stocks']->isNotEmpty())
                         <ul class="dashboard-bank-products">
                             @foreach($row['stocks'] as $stock)
@@ -172,12 +172,13 @@
 <section class="dashboard-panel dashboard-table-panel">
     <div class="dashboard-panel-heading"><div><span class="dashboard-kicker">Detalhamento</span><h3>Investimento por produto</h3></div><span class="dashboard-hint">{{ number_format($productCount, 0, ',', '.') }} produtos ativos</span></div>
     <div class="tablewrap"><table class="dashboard-table">
-        <thead><tr><th>Produto</th><th class="num">Disponíveis</th><th class="num">Custo fornecedor</th><th class="num">Investimento físico</th>@if($canViewSalesProfit)<th class="num">Lucro revendedor</th><th class="num">Lucro unidade</th>@endif<th class="num">Parte do total</th></tr></thead>
+        <thead><tr><th>Produto</th><th class="num">Disponíveis</th><th class="num">Avariadas</th><th class="num">Custo fornecedor</th><th class="num">Investimento físico</th>@if($canViewSalesProfit)<th class="num">Lucro revendedor</th><th class="num">Lucro unidade</th>@endif<th class="num">Parte do total</th></tr></thead>
         <tbody>@forelse($rows as $row)
             @php($product = $row['product'])
             <tr>
                 <td><strong>{{ $product->label }}</strong>@if($product->quantity > 0 && (float) $product->purchase_price <= 0) <span class="cost-warning">Sem custo</span>@endif</td>
-                <td class="num">{{ number_format($row['available_quantity'], 0, ',', '.') }}@if($row['damaged_quantity'] > 0)<small>{{ number_format($row['damaged_quantity'], 0, ',', '.') }} avariadas à parte</small>@endif</td>
+                <td class="num">{{ number_format($row['available_quantity'], 0, ',', '.') }}</td>
+                <td class="num">{{ number_format($row['damaged_quantity'], 0, ',', '.') }}</td>
                 <td class="num">{{ number_format($product->purchase_price, 2, ',', '.') }} MT</td>
                 <td class="num investment-value">{{ number_format($row['investment_cents'] / 100, 2, ',', '.') }} MT</td>
                 @if($canViewSalesProfit)
@@ -186,8 +187,8 @@
                 @endif
                 <td class="num">{{ $totalInvestmentCents > 0 ? number_format($row['investment_cents'] / $totalInvestmentCents * 100, 1, ',', '.') : '0,0' }}%</td>
             </tr>
-        @empty<tr><td colspan="{{ $canViewSalesProfit ? 7 : 5 }}" class="dashboard-empty">Ainda não há produtos registados.</td></tr>@endforelse</tbody>
-        <tfoot><tr><th>Total</th><th class="num">{{ number_format($totalUnits, 0, ',', '.') }}</th><th></th><th class="num">{{ number_format($totalInvestmentCents / 100, 2, ',', '.') }} MT</th>@if($canViewSalesProfit)<th class="num">{{ number_format($resellerProfitCents / 100, 2, ',', '.') }} MT</th><th class="num">{{ number_format($unitProfitCents / 100, 2, ',', '.') }} MT</th>@endif<th class="num">{{ $totalInvestmentCents > 0 ? '100,0' : '0,0' }}%</th></tr></tfoot>
+        @empty<tr><td colspan="{{ $canViewSalesProfit ? 8 : 6 }}" class="dashboard-empty">Ainda não há produtos registados.</td></tr>@endforelse</tbody>
+        <tfoot><tr><th>Total</th><th class="num">{{ number_format($totalUnits, 0, ',', '.') }}</th><th class="num">{{ number_format($damagedUnits, 0, ',', '.') }}</th><th></th><th class="num">{{ number_format($totalInvestmentCents / 100, 2, ',', '.') }} MT</th>@if($canViewSalesProfit)<th class="num">{{ number_format($resellerProfitCents / 100, 2, ',', '.') }} MT</th><th class="num">{{ number_format($unitProfitCents / 100, 2, ',', '.') }} MT</th>@endif<th class="num">{{ $totalInvestmentCents > 0 ? '100,0' : '0,0' }}%</th></tr></tfoot>
     </table></div>
 </section>
 @endif

@@ -81,10 +81,10 @@
                             @endif
                             @if($pendingSupplierOrderTotal > 0)
                                 <h3>Encomendas ao fornecedor</h3>
-                                <p><b>{{ $pendingSupplierOrderTotal }}</b> {{ $pendingSupplierOrderTotal === 1 ? 'encomenda aguarda' : 'encomendas aguardam' }} envio ou receção.</p>
+                                <p><b>{{ $pendingSupplierOrderTotal }}</b> {{ $pendingSupplierOrderTotal === 1 ? 'encomenda aguarda' : 'encomendas aguardam' }} receção.</p>
                                 <ul>@foreach($pendingSupplierOrders as $order)
                                     @php($outstanding = $order->items->sum(fn ($item) => $item->quantity - $item->received_quantity))
-                                    <li><a href="{{ route('supplier-orders.show', $order) }}">Encomenda #{{ $order->id }} · {{ $order->status === 'draft' ? 'por enviar' : 'por receber' }}</a><strong>{{ number_format($outstanding, 0, ',', '.') }}</strong></li>
+                                    <li><a href="{{ route('supplier-orders.show', $order) }}">Encomenda #{{ $order->id }} · por receber</a><strong>{{ number_format($outstanding, 0, ',', '.') }}</strong></li>
                                 @endforeach</ul>
                                 <a href="{{ route('supplier-orders.index') }}">Ver encomendas</a>
                             @elseif($canViewSupplierOrderNotifications && $notificationTotal === 0 && !$canViewDamageNotifications && !$canViewDebtNotifications)

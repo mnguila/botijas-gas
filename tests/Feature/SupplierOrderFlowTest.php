@@ -40,6 +40,8 @@ class SupplierOrderFlowTest extends TestCase
         $b = $this->product('Galp', 5);
 
         $this->get('/supplier-orders')->assertOk()
+            ->assertSee('id="supplier-product-search"', false)
+            ->assertSee('data-supplier-product="'.$a->label.'"', false)
             ->assertSee('name="quantities['.$a->id.']" min="0" max="10" value=""', false)
             ->assertSee('name="quantities['.$b->id.']" min="0" max="5" value=""', false);
         $this->post('/supplier-orders', ['quantities' => [$a->id => '', $b->id => '']])
@@ -50,7 +52,7 @@ class SupplierOrderFlowTest extends TestCase
         $this->assertDatabaseMissing('supplier_order_items', ['product_id' => $b->id]);
     }
 
-    public function test_order_send_partial_receipts_and_warehouse_balances(): void
+    public function test_order_creation_partial_receipts_and_warehouse_balances(): void
     {
         $this->actingAs($this->user());
         $a = $this->product('Petro Gas', 10);
@@ -65,13 +67,10 @@ class SupplierOrderFlowTest extends TestCase
         $this->post('/supplier-orders', ['quantities' => [$a->id => 6, $b->id => 3]])
             ->assertRedirect();
         $order = SupplierOrder::firstOrFail();
-        $this->assertSame('draft', $order->status);
+        $this->assertSame('sent', $order->status);
         $this->assertNull($order->supplier_name);
         $this->get('/dashboard')->assertSee('Notificações: 1 encomenda pendente')
-            ->assertSee('Encomenda #'.$order->id.' · por enviar');
-        $this->assertSame(8, $balances->centralEmptyQuantity($a->fresh()));
-        $this->post("/supplier-orders/{$order->id}/send")->assertSessionHas('success');
-        $this->get('/dashboard')->assertSee('Encomenda #'.$order->id.' · por receber');
+            ->assertSee('Encomenda #'.$order->id.' · por receber');
         $this->assertSame(2, $balances->centralEmptyQuantity($a->fresh()));
         $this->assertSame(6, $balances->atSupplierQuantity($a->fresh()));
         $this->get('/products')->assertViewHas('warehouseEmpty', 4);
@@ -80,6 +79,9 @@ class SupplierOrderFlowTest extends TestCase
         $itemA = $order->items()->where('product_id', $a->id)->firstOrFail();
         $itemB = $order->items()->where('product_id', $b->id)->firstOrFail();
         $this->post("/supplier-orders/{$order->id}/items/{$itemA->id}/receipts", ['quantity' => 2])->assertSessionHas('success');
+        $this->assertSame('partial', $order->fresh()->status);
+        $this->get('/supplier-orders')->assertDontSee('data-url="'.route('supplier-orders.cancel', $order).'"', false);
+        $this->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => 'Pedido duplicado'])->assertSessionHasErrors('order');
         $this->assertSame('partial', $order->fresh()->status);
         $this->assertSame(4, $a->fresh()->quantity);
         $this->assertSame(8, $a->fresh()->empty_quantity);
@@ -98,18 +100,28 @@ class SupplierOrderFlowTest extends TestCase
         $this->get("/supplier-orders/{$order->id}")->assertOk()->assertSee('Receções registadas');
     }
 
-    public function test_send_checks_current_stock_and_draft_can_be_cancelled(): void
+    public function test_creation_checks_stock_and_pending_order_can_be_cancelled_from_list(): void
     {
         $this->actingAs($this->user());
         $product = $this->product();
-        $this->post('/supplier-orders', ['quantities' => [$product->id => 8]])->assertRedirect();
+        $this->post('/supplier-orders', ['quantities' => [$product->id => 11]])->assertSessionHasErrors('quantities.'.$product->id);
+        $this->assertDatabaseCount('supplier_orders', 0);
+        $this->post('/supplier-orders', ['quantities' => [$product->id => 8]])
+            ->assertRedirect('/supplier-orders/1');
         $order = SupplierOrder::firstOrFail();
-        $product->update(['empty_quantity' => 7]);
-        $this->post("/supplier-orders/{$order->id}/send")->assertSessionHasErrors('order');
-        $this->assertSame('draft', $order->fresh()->status);
-        $this->post("/supplier-orders/{$order->id}/cancel")->assertSessionHas('success');
+        $this->assertSame('sent', $order->status);
+        $this->assertSame(2, app(InventoryBalances::class)->centralEmptyQuantity($product->fresh()));
+        $this->get('/supplier-orders')->assertSee('data-url="'.route('supplier-orders.cancel', $order).'"', false);
+        $this->post("/supplier-orders/{$order->id}/cancel")->assertSessionHasErrors('cancellation_reason');
+        $this->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => '   '])->assertSessionHasErrors('cancellation_reason');
+        $this->assertSame('sent', $order->fresh()->status);
+        $this->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => '  Pedido duplicado  '])->assertSessionHas('success');
         $this->assertSame('cancelled', $order->fresh()->status);
-        $this->assertSame(7, app(InventoryBalances::class)->centralEmptyQuantity($product->fresh()));
+        $this->assertSame('Pedido duplicado', $order->fresh()->cancellation_reason);
+        $this->assertSame(auth()->id(), $order->fresh()->cancelled_by_user_id);
+        $this->assertSame(10, app(InventoryBalances::class)->centralEmptyQuantity($product->fresh()));
+        $this->get('/supplier-orders')->assertDontSee('data-url="'.route('supplier-orders.cancel', $order).'"', false);
+        $this->get("/supplier-orders/{$order->id}")->assertSee('Pedido duplicado');
     }
 
     public function test_permission_limits_order_access(): void
@@ -124,8 +136,8 @@ class SupplierOrderFlowTest extends TestCase
         $this->post('/supplier-orders', ['quantities' => [$product->id => 2]])->assertRedirect();
         $order = SupplierOrder::firstOrFail();
         $item = $order->items()->firstOrFail();
-        $this->get("/supplier-orders/{$order->id}")->assertDontSee('Confirmar envio')->assertDontSee('Registar receção');
-        $this->post("/supplier-orders/{$order->id}/send")->assertForbidden();
+        $this->get("/supplier-orders/{$order->id}")->assertSee('Cancelar encomenda')->assertDontSee('Registar receção');
+        $this->post("/supplier-orders/{$order->id}/send")->assertNotFound();
         $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 1])->assertForbidden();
 
         $warehouse = User::create(['name' => 'Armazém', 'username' => 'armazem', 'password' => 'password12345', 'is_active' => true]);
@@ -133,8 +145,7 @@ class SupplierOrderFlowTest extends TestCase
         $this->actingAs($warehouse)->get('/supplier-orders')->assertOk()->assertDontSee('Preparar encomenda');
         $this->post('/supplier-orders', ['quantities' => [$product->id => 2]])->assertForbidden();
         $this->post("/supplier-orders/{$order->id}/cancel")->assertForbidden();
-        $this->get("/supplier-orders/{$order->id}")->assertSee('Confirmar envio')->assertDontSee('Cancelar encomenda');
-        $this->post("/supplier-orders/{$order->id}/send")->assertSessionHas('success');
+        $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção')->assertDontSee('Cancelar encomenda');
         $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção');
         $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 2])->assertSessionHas('success');
         $this->assertSame('received', $order->fresh()->status);
@@ -164,7 +175,7 @@ class SupplierOrderFlowTest extends TestCase
         $product = $this->product();
         $this->actingAs($admin)->post('/supplier-orders', ['quantities' => [$product->id => 2]])->assertRedirect();
         $operator = $this->user(false);
-        $this->actingAs($operator)->get('/dashboard')->assertDontSee('Encomenda #1 · por enviar');
+        $this->actingAs($operator)->get('/dashboard')->assertDontSee('Encomenda #1 · por receber');
     }
 
     public function test_order_note_can_be_printed_with_all_items_and_is_permission_limited(): void
@@ -182,7 +193,7 @@ class SupplierOrderFlowTest extends TestCase
         $this->get("/supplier-orders/{$order->id}")->assertSee('Imprimir nota de encomenda');
 
         $this->actingAs($this->user(false))->get("/supplier-orders/{$order->id}/print")->assertForbidden();
-        $this->actingAs($manager)->post("/supplier-orders/{$order->id}/cancel")->assertSessionHas('success');
+        $this->actingAs($manager)->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => 'Pedido cancelado pelo cliente'])->assertSessionHas('success');
         $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
     }
 }

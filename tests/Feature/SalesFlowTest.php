@@ -144,6 +144,8 @@ class SalesFlowTest extends TestCase
         $this->get("/sales/{$unitSale->id}/cancel")->assertForbidden();
         $this->post("/sales/{$unitSale->id}/cancel", ['cancellation_reason' => 'Teste'])->assertForbidden();
         $this->post("/sales/{$unitSale->id}/return", ['quantity' => 1, 'reason' => 'Avaria'])->assertForbidden();
+        $this->get("/sales/{$wholesaleSale->id}/delivery-guide")->assertForbidden();
+        $seller->directPermissions()->attach(Permission::where('key', 'documents.print')->firstOrFail());
         $this->get("/sales/{$wholesaleSale->id}/delivery-guide")->assertOk();
 
         $seller->directPermissions()->sync([$unitPermission->id]);
@@ -174,6 +176,8 @@ class SalesFlowTest extends TestCase
         $this->assertNull($sale->order->vehicle_location_id);
         $this->assertSame(8, $product->fresh()->quantity);
         $this->get(route('sales.wholesale.index'))->assertOk()->assertSee('ABC-123-MP');
+        $this->get(route('sales.delivery-guide', $sale))->assertForbidden();
+        $seller->directPermissions()->attach(Permission::where('key', 'documents.print')->firstOrFail());
         $this->get(route('sales.delivery-guide', $sale))->assertOk();
         $this->assertSame(28000, app(SalesMetrics::class)->build($seller)['wholesale']['revenue_cents']);
         $this->get('/dashboard')->assertViewHas('dailySalesRevenueCents', 28000);
@@ -290,6 +294,10 @@ class SalesFlowTest extends TestCase
             'password' => 'password12345', 'is_active' => true]);
         $seller->directPermissions()->attach(Permission::where('key', 'sales.unit.create')->firstOrFail());
 
+        $this->actingAs($seller)->get('/dashboard')->assertOk()
+            ->assertSee('Botijas alocadas por banca')->assertDontSee('160,00 MT')
+            ->assertViewHas('standOverview', fn ($rows) => $rows[0]['daily_revenue_cents'] === null);
+        $seller->directPermissions()->attach(Permission::where('key', 'dashboard.stands.sales.view')->firstOrFail());
         $this->actingAs($seller)->get('/dashboard')->assertOk()
             ->assertSee('Vendas de hoje')->assertSee('160,00 MT')->assertSee('200,00 MT')
             ->assertViewHas('standOverview', fn ($rows) =>
@@ -527,6 +535,7 @@ class SalesFlowTest extends TestCase
         $this->post("/sales/{$otherSale->id}/cancel")->assertForbidden();
         $this->get("/sales/{$otherSale->id}/delivery-guide")->assertForbidden();
 
+        $auditor->directPermissions()->attach(Permission::where('key', 'documents.print')->firstOrFail());
         $this->actingAs($auditor);
         $this->get('/')->assertRedirect('/dashboard');
         $this->get('/sales')->assertForbidden();
@@ -580,6 +589,7 @@ class SalesFlowTest extends TestCase
             ]);
         }
 
+        $auditor->directPermissions()->attach(Permission::where('key', 'documents.print')->firstOrFail());
         $this->actingAs($auditor);
         $this->get('/sales/history?period=day&date=2026-10-22')->assertOk()
             ->assertSee('Vendas diárias')->assertSee('Exportar este período em PDF')
@@ -728,6 +738,7 @@ class SalesFlowTest extends TestCase
             ->assertViewHas('previousSummary', fn ($previous) => $previous['summary']['unit']['revenue_cents'] === 41000)
             ->assertSee('dia anterior');
 
+        $auditor->directPermissions()->attach(Permission::where('key', 'documents.print')->firstOrFail());
         $pdf = $this->get('/sales/history/pdf?period=day&date=2026-10-22&location_id='.$north->id)->assertOk()->getContent();
         $this->assertStringContainsString('VENDAS POR POSTO', $pdf);
         $this->assertStringContainsString('Banca Norte', $pdf);
@@ -874,7 +885,7 @@ class SalesFlowTest extends TestCase
         $otherVehicle = Location::create(['name' => 'Carro B', 'kind' => 'vehicle', 'plate' => 'DEF-456-MP', 'is_sales_point' => true]);
         $salesPermission = Permission::where('key', 'sales.wholesale.create')->firstOrFail();
         $driver = User::create(['name' => 'Motorista', 'username' => 'motorista', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $vehicle->id]);
-        $driver->directPermissions()->attach($salesPermission);
+        $driver->directPermissions()->attach([$salesPermission->id, Permission::where('key', 'documents.print')->firstOrFail()->id]);
         $otherDriver = User::create(['name' => 'Outro', 'username' => 'outro', 'password' => 'password12345', 'is_active' => true, 'sales_location_id' => $otherVehicle->id]);
         $otherDriver->directPermissions()->attach($salesPermission);
 
