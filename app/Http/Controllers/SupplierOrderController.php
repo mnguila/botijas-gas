@@ -32,7 +32,7 @@ class SupplierOrderController extends Controller
     {
         $data = $request->validate([
             'quantities' => ['required', 'array'],
-            'quantities.*' => ['required', 'integer', 'min:0', 'max:1000000000'],
+            'quantities.*' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
         ]);
         $quantities = collect($data['quantities'])->filter(fn ($quantity) => (int) $quantity > 0);
         if ($quantities->isEmpty()) {

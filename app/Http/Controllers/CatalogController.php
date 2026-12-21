@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\ProductStockEntry;
 use App\Models\ProductStandStock;
 use App\Services\InventoryBalances;
+use App\Services\StockReportPdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -35,6 +36,60 @@ class CatalogController extends Controller
         ]);
     }
 
+    public function createProduct()
+    {
+        return view('catalog.create-product');
+    }
+
+    public function stockReport(Request $request, InventoryBalances $balances, StockReportPdf $pdf)
+    {
+        $generatedAt = now();
+        $canViewInvestment = $request->user()->canViewSalesProfit();
+        [$rows, $standDetails] = DB::transaction(function () use ($balances) {
+            $products = Product::withTrashed()->orderBy('brand')->orderBy('weight_kg')->get()
+                ->filter(fn (Product $product) => ! $product->trashed()
+                    || $product->quantity > 0 || $product->empty_quantity > 0 || $product->damaged_quantity > 0);
+            $stocks = ProductStandStock::with('location')->whereIn('product_id', $products->pluck('id'))->get();
+            $stocksByProduct = $stocks->groupBy('product_id');
+
+            $rows = $products->map(function (Product $product) use ($balances, $stocksByProduct) {
+                $atStands = $stocksByProduct->get($product->id, collect());
+
+                return [
+                    'product' => $product->label.($product->trashed() ? ' (arquivado)' : ''),
+                    'warehouse_full' => $balances->centralQuantity($product),
+                    'warehouse_damaged' => $product->damaged_quantity,
+                    'warehouse_empty' => $balances->centralEmptyQuantity($product),
+                    'stands_full' => (int) $atStands->sum('quantity'),
+                    'stands_empty' => (int) $atStands->sum('empty_quantity'),
+                    'supplier_empty' => $balances->atSupplierQuantity($product),
+                    'in_transit' => $balances->inTransitQuantity($product),
+                    'company_total' => $product->quantity + $product->empty_quantity,
+                    'investment_cents' => (int) round((float) $product->purchase_price * 100) * $product->quantity,
+                ];
+            })->values();
+
+            $standDetails = $stocks->filter(fn (ProductStandStock $stock) =>
+                $stock->quantity > 0 || $stock->empty_quantity > 0 || $stock->damaged_quantity > 0 || $stock->debt_quantity > 0)
+                ->map(fn (ProductStandStock $stock) => [
+                    'location' => $stock->location?->display_name ?? 'Local removido',
+                    'product' => $products->firstWhere('id', $stock->product_id)?->label ?? 'Produto removido',
+                    'full' => $stock->quantity,
+                    'damaged' => $stock->damaged_quantity,
+                    'empty' => $stock->empty_quantity,
+                    'debt' => $stock->debt_quantity,
+                ])->sortBy(fn (array $row) => $row['location'].'|'.$row['product'])->values();
+
+            return [$rows, $standDetails];
+        });
+
+        return response($pdf->render($rows, $standDetails, $generatedAt, $canViewInvestment), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="relatorio-estoque-'.$generatedAt->format('Y-m-d-His').'.pdf"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     public function storeProduct(Request $request)
     {
         $data = $request->validate([
@@ -45,7 +100,7 @@ class CatalogController extends Controller
             'empty_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
             'quantity' => ['required_without:full_quantity', 'integer', 'min:0', 'max:1000000000'],
             'has_gas' => ['prohibited'],
-            'minimum_stock' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'minimum_stock' => ['prohibited'],
             'damaged_quantity' => ['prohibited'],
             'purchase_price' => ['required', 'numeric', 'min:0'],
             'reseller_price' => ['nullable', 'numeric', 'min:0'],
@@ -64,7 +119,6 @@ class CatalogController extends Controller
                 'brand' => $data['brand'], 'weight_kg' => $data['weight_kg'],
                 'description' => $data['description'] ?? null,
                 'quantity' => 0, 'empty_quantity' => 0, 'damaged_quantity' => 0,
-                'minimum_stock' => $data['minimum_stock'] ?? null,
                 'purchase_price' => $data['purchase_price'],
                 'reseller_price' => $data['reseller_price'] ?? 0,
                 'unit_price' => $data['unit_price'] ?? 0,
@@ -74,7 +128,7 @@ class CatalogController extends Controller
             if ($emptyQuantity > 0) $this->recordStockEntry($product, $emptyQuantity, 'empty', 'initial', 'Estoque inicial vazio', $request->user()->id);
         });
 
-        return back()->with('success', 'Produto cadastrado com saldos de botijas com gás e vazias.');
+        return redirect()->route('products.index')->with('success', 'Produto cadastrado com saldos de botijas com gás e vazias.');
     }
 
     public function editProduct(Product $product)
@@ -88,7 +142,7 @@ class CatalogController extends Controller
             'brand' => ['required', 'string', 'max:100'],
             'weight_kg' => ['required', 'integer', 'min:1', 'max:999'],
             'description' => ['nullable', 'string', 'max:1000'],
-            'minimum_stock' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'minimum_stock' => ['prohibited'],
             'purchase_price' => ['required', 'numeric', 'min:0'],
             'reseller_price' => ['nullable', 'numeric', 'min:0'],
             'unit_price' => ['nullable', 'numeric', 'min:0'],
@@ -102,7 +156,6 @@ class CatalogController extends Controller
             }
             $product->update([
                 ...$data,
-                'minimum_stock' => $data['minimum_stock'] ?? null,
                 'reseller_price' => $data['reseller_price'] ?? 0,
                 'unit_price' => $data['unit_price'] ?? 0,
                 'unit_no_exchange_price' => $data['unit_no_exchange_price'] ?? $product->unit_no_exchange_price,

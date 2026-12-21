@@ -1,9 +1,10 @@
 @extends('layouts.app')
 @section('title', 'Produtos')
 @section('content')
-<span class="section-eyebrow">Catálogo</span>
-<h2 class="page-title">Produtos</h2>
-<p class="page-subtitle">Registe uma marca e peso com quantidades separadas de botijas com gás e vazias. As avarias são acompanhadas no menu Botijas avariadas.</p>
+<div class="operations-heading"><div><span class="section-eyebrow">Catálogo</span><h2 class="page-title">Produtos</h2></div>
+    <div class="product-page-actions"><a class="small-link product-create-link" href="{{ route('products.create') }}">Adicionar produto</a><a class="small-link stock-report-link" href="{{ route('products.stock.report') }}">Imprimir relatório de estoque</a></div>
+</div>
+<p class="page-subtitle">Consulte os saldos de botijas com gás e vazias. As avarias são acompanhadas no menu Botijas avariadas.</p>
 <div class="daily-closure-summary product-warehouse-summary" aria-label="Botijas físicas no armazém central">
     <article><span>Botijas no armazém central</span><strong>{{ number_format($warehouseFull + $warehouseEmpty, 0, ',', '.') }}</strong><small>Cheias e vazias, incluindo avariadas</small></article>
     <article><span>Com gás no armazém</span><strong>{{ number_format($warehouseFull, 0, ',', '.') }}</strong><small>Inclui as avariadas</small></article>
@@ -12,56 +13,27 @@
 </div>
 
 <section class="panel">
-    <h2>Adicionar produto</h2>
-    <form method="post" action="{{ route('products.store') }}">@csrf
-        <div class="fields three">
-            <label>Marca<input name="brand" maxlength="100" value="{{ old('brand') }}" required></label>
-            <label>Peso (kg)<input type="number" name="weight_kg" min="1" max="999" value="{{ old('weight_kg') }}" required></label>
-            <label class="field-wide">Descrição do produto <span class="muted">(opcional)</span><textarea name="description" maxlength="1000" rows="3" placeholder="Ex.: Botija de gás doméstico com 9 kg">{{ old('description') }}</textarea></label>
-        </div>
-        <h3>Botijas com gás</h3>
-        <div class="fields three">
-            <label>Quantidade inicial com gás<input type="number" name="full_quantity" min="0" max="1000000000" value="{{ old('full_quantity', 0) }}" required></label>
-            <label>Estoque mínimo com gás para alerta <span class="muted">(opcional)</span><input type="number" name="minimum_stock" min="0" max="1000000000" value="{{ old('minimum_stock') }}" placeholder="Ex.: 10"></label>
-            <label>Custo fornecedor (MT)<input type="number" name="purchase_price" step="0.01" min="0" value="{{ old('purchase_price') }}" required></label>
-            <label>Preço da venda de gás a grosso (MT) <span class="muted">(opcional)</span><input type="number" name="reseller_price" step="0.01" min="0" value="{{ old('reseller_price') }}"></label>
-            <label>Preço da venda de gás por unidade (MT) <span class="muted">(opcional)</span><input type="number" name="unit_price" step="0.01" min="0" value="{{ old('unit_price') }}"></label>
-            <label>Preço da venda de botija com gás (MT) <span class="muted">(opcional)</span><input type="number" name="unit_no_exchange_price" step="0.01" min="0" value="{{ old('unit_no_exchange_price') }}"></label>
-        </div>
-        <h3>Botijas vazias</h3>
-        <div class="fields three">
-            <label>Quantidade inicial vazia no armazém<input type="number" name="empty_quantity" min="0" max="1000000000" value="{{ old('empty_quantity', 0) }}" required></label>
-        </div>
-        <p class="muted">As vazias servem apenas para controlo físico do armazém. Não têm preço nem podem ser vendidas ou enviadas às bancas.</p>
-        <button type="submit">Adicionar produto</button>
-    </form>
-</section>
-
-<section class="panel">
     <h2>Produtos registados</h2>
-    <div class="tablewrap"><table>
-        <thead><tr><th>Produto</th><th>Descrição</th><th class="num">Com gás no armazém</th><th class="num">Vazias no armazém</th><th class="num">Total no armazém</th><th class="num">Custo fornecedor</th><th class="num">Revendedor</th><th class="num">Venda de gás</th><th class="num">Venda de botija com gás</th><th>Estoque</th><th>Ações</th></tr></thead>
+    <label class="product-list-search" for="product-list-search">Procurar produto
+        <input id="product-list-search" type="search" placeholder="Escreva a marca ou o peso da botija" autocomplete="off" aria-controls="registered-products-table">
+    </label>
+    <div class="tablewrap"><table id="registered-products-table">
+        <thead><tr><th>Produto</th><th class="num">Cheias</th><th class="num">Vazias no armazém</th><th class="num">Total no armazém</th><th>Estoque</th><th>Ações</th></tr></thead>
         <tbody>@forelse($products as $product)
             @php($fullCentral = (int) $centralAvailable[$product->id] + $product->damaged_quantity)
             @php($emptyCentral = (int) $centralEmpty[$product->id])
             @php($fullAvailable = max(0, $product->quantity - $damagedTotals[$product->id]))
-            <tr>
+            <tr data-product-row data-product-name="{{ $product->label }}">
                 <td><strong>{{ $product->label }}</strong>
                     @unless($product->isReadyForSale())<br><small class="muted">Pendente de preços para venda</small>@endunless
                 </td>
-                <td class="product-description">{{ $product->description ?: '—' }}</td>
                 <td class="num"><strong>{{ number_format($fullCentral, 0, ',', '.') }}</strong>
-                    @if($product->minimum_stock !== null && $fullAvailable <= $product->minimum_stock)<span class="cost-warning">Estoque baixo</span>@endif
                     <small class="sale-date">{{ number_format($fullAvailable, 0, ',', '.') }} disponíveis · {{ number_format($damagedTotals[$product->id], 0, ',', '.') }} avariadas à parte</small>
                 </td>
                 <td class="num"><strong>{{ number_format($emptyCentral, 0, ',', '.') }}</strong><small class="sale-date">{{ number_format($product->empty_quantity, 0, ',', '.') }} no total da empresa</small></td>
                 <td class="num"><strong>{{ number_format($fullCentral + $emptyCentral, 0, ',', '.') }}</strong></td>
 
-                <td class="num">{{ number_format($product->purchase_price, 2, ',', '.') }} MT</td>
-                <td class="num">{{ (float) $product->reseller_price > 0 ? number_format($product->reseller_price, 2, ',', '.').' MT' : 'Por definir' }}</td>
-                <td class="num">{{ (float) $product->unit_price > 0 ? number_format($product->unit_price, 2, ',', '.').' MT' : 'Por definir' }}</td>
-                <td class="num">{{ (float) $product->unit_no_exchange_price > 0 ? number_format($product->unit_no_exchange_price, 2, ',', '.').' MT' : 'Por definir' }}</td>
-                <td><div class="table-actions">
+                <td><div class="table-actions product-stock-actions">
                     <button class="smallbtn" type="button" data-stock-open data-stock-id="{{ $product->id }}" data-stock-label="{{ $product->label }}" data-stock-action="{{ route('products.stock.add', $product) }}">Adicionar estoque</button>
                     <button class="smallbtn secondary" type="button" data-correction-open data-correction-id="{{ $product->id }}" data-correction-label="{{ $product->label }}" data-correction-action="{{ route('products.stock.correct', $product) }}" data-correction-full="{{ max(0, $centralAvailable[$product->id]) }}" data-correction-empty="{{ max(0, $centralEmpty[$product->id]) }}">Corrigir excesso</button>
                 </div></td>
@@ -74,7 +46,9 @@
                     @endif
                 </div></td>
             </tr>
-        @empty<tr><td colspan="12" class="muted">Ainda não há produtos.</td></tr>@endforelse</tbody>
+        @empty<tr><td colspan="6" class="muted">Ainda não há produtos.</td></tr>@endforelse
+            @if($products->isNotEmpty())<tr id="product-search-empty" hidden><td colspan="6" class="muted">Nenhum produto corresponde à pesquisa.</td></tr>@endif
+        </tbody>
     </table></div>
 </section>
 
@@ -164,6 +138,22 @@
 @endsection
 @push('scripts')
 <script>
+(() => {
+    const search = document.getElementById('product-list-search');
+    const rows = [...document.querySelectorAll('#registered-products-table [data-product-row]')];
+    const empty = document.getElementById('product-search-empty');
+    const normalize = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-MZ').trim();
+    search.addEventListener('input', () => {
+        const terms = normalize(search.value).split(/\s+/).filter(Boolean);
+        let visible = 0;
+        rows.forEach(row => {
+            const name = normalize(row.dataset.productName);
+            row.hidden = !terms.every(term => name.includes(term));
+            if (!row.hidden) visible++;
+        });
+        if (empty) empty.hidden = visible !== 0;
+    });
+})();
 (() => {
     const dialog = document.getElementById('stock-add-dialog');
     const form = document.getElementById('stock-add-form');

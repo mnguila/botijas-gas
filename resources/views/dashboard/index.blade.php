@@ -18,6 +18,16 @@
     @endif
 </div>
 
+@if($canViewDailyExpenses || $canViewMonthlyExpenses)
+<section class="dashboard-panel" aria-labelledby="dashboard-expenses-title">
+    <div class="dashboard-panel-heading"><div><span class="dashboard-kicker">Custos da atividade</span><h3 id="dashboard-expenses-title">Despesas Operacionais</h3></div>@if($canOpenExpenses)<a class="small-link" href="{{ route('expenses.index') }}">Ver despesas</a>@endif</div>
+    <div class="dashboard-metrics">
+        @if($canViewDailyExpenses)<div class="dashboard-metric featured"><span class="metric-label">Hoje</span><strong>{{ number_format($dailyExpenseCents / 100, 2, ',', '.') }} <small>MT</small></strong><span class="metric-help">Despesas registadas hoje</span></div>@endif
+        @if($canViewMonthlyExpenses)<div class="dashboard-metric"><span class="metric-label">Este mês</span><strong>{{ number_format($monthlyExpenseCents / 100, 2, ',', '.') }} <small>MT</small></strong><span class="metric-help">Exclui despesas anuladas</span></div>@endif
+    </div>
+</section>
+@endif
+
 @if($assignedStand)
 <section class="dashboard-panel dashboard-table-panel" aria-labelledby="assigned-stand-title">
     <div class="dashboard-panel-heading">
@@ -102,14 +112,6 @@
     </div>
 @endif
 
-@if($lowStockRows->isNotEmpty())
-    <div class="dashboard-warning" role="alert">
-        <strong>Estoque baixo em {{ $lowStockRows->count() }} {{ $lowStockRows->count() === 1 ? 'produto' : 'produtos' }}.</strong>
-        <span>@foreach($lowStockRows as $row){{ $row['product']->label }}: {{ number_format($row['available_quantity'], 0, ',', '.') }} disponíveis (mínimo {{ number_format($row['product']->minimum_stock, 0, ',', '.') }}){{ $loop->last ? '.' : '; ' }}@endforeach</span>
-        <a href="{{ route('products.index') }}">Ver produtos</a>
-    </div>
-@endif
-
 @endif
 
 @if($canManageProducts || $canViewSalesHistory)
@@ -174,8 +176,8 @@
         <tbody>@forelse($rows as $row)
             @php($product = $row['product'])
             <tr>
-                <td><strong>{{ $product->label }}</strong>@if($product->quantity > 0 && (float) $product->purchase_price <= 0) <span class="cost-warning">Sem custo</span>@endif @if($row['low_stock'])<span class="cost-warning">Estoque baixo</span>@endif</td>
-                <td class="num">{{ number_format($row['available_quantity'], 0, ',', '.') }}@if($row['damaged_quantity'] > 0)<small>{{ number_format($row['damaged_quantity'], 0, ',', '.') }} avariadas à parte</small>@endif @if($product->minimum_stock !== null)<small>Mínimo: {{ number_format($product->minimum_stock, 0, ',', '.') }}</small>@endif</td>
+                <td><strong>{{ $product->label }}</strong>@if($product->quantity > 0 && (float) $product->purchase_price <= 0) <span class="cost-warning">Sem custo</span>@endif</td>
+                <td class="num">{{ number_format($row['available_quantity'], 0, ',', '.') }}@if($row['damaged_quantity'] > 0)<small>{{ number_format($row['damaged_quantity'], 0, ',', '.') }} avariadas à parte</small>@endif</td>
                 <td class="num">{{ number_format($product->purchase_price, 2, ',', '.') }} MT</td>
                 <td class="num investment-value">{{ number_format($row['investment_cents'] / 100, 2, ',', '.') }} MT</td>
                 @if($canViewSalesProfit)

@@ -42,6 +42,31 @@ class DailyStandClosureTest extends TestCase
         ];
     }
 
+    public function test_closure_never_accepts_more_cylinders_than_the_stand_has(): void
+    {
+        [$stand, $product] = $this->prepare();
+        $this->get('/daily-closings?location_id='.$stand->id)->assertOk()
+            ->assertDontSee('As quantidades excedem o saldo da banca. Corrija antes de registar o fecho.');
+
+        $this->post('/daily-closings', $this->closingData($stand, $product, 11, 0))
+            ->assertSessionHasErrors('lines.'.$product->id.'.full_return');
+        $this->assertSame(10, ProductStandStock::firstOrFail()->quantity);
+        $this->assertSame(0, DailyStandClosure::count());
+    }
+
+    public function test_closing_form_only_offers_sales_without_exchange_when_product_has_a_price(): void
+    {
+        [$stand, $product] = $this->prepare();
+        $url = '/daily-closings?location_id='.$stand->id;
+        $this->get($url)->assertOk()
+            ->assertSee('name="lines['.$product->id.'][empty_return]"', false)
+            ->assertDontSee('name="lines['.$product->id.'][no_exchange_quantity]"', false);
+
+        $product->update(['unit_no_exchange_price' => 250]);
+        $this->get($url)->assertOk()
+            ->assertSee('name="lines['.$product->id.'][no_exchange_quantity]"', false);
+    }
+
     public function test_closure_history_defaults_to_today_and_can_filter_another_day(): void
     {
         $owner = $this->owner();
@@ -385,13 +410,18 @@ class DailyStandClosureTest extends TestCase
             'debt_before_quantity' => 0, 'debt_after_quantity' => 1]);
         $this->get('/dashboard')->assertSee('Notificações: 1 botija em dívida na banca')->assertSee($stand->name);
         $this->get('/daily-closings')->assertOk()->assertSee('Uma botija ainda não chegou ao armazém');
+        $this->get('/daily-closings?location_id='.$stand->id)->assertOk()
+            ->assertSee('1 botija continua alocada à banca');
+        $this->get('/allocations')->assertOk()->assertSee($stand->name.' · 1 já alocada')
+            ->assertSee('data-stand-current="'.$product->id.'"', false);
 
         $this->travel(1)->days();
         $this->get('/daily-closings?location_id='.$stand->id)->assertOk()
             ->assertDontSee('<th class="num">Enviadas hoje</th>', false)
             ->assertDontSee('<th class="num">Já vendidas no sistema</th>', false)
             ->assertDontSee('<th class="num">Saldo na banca</th>', false)
-            ->assertSee('data-balance=', false);
+            ->assertSee('data-balance=', false)
+            ->assertSee('name="lines['.$product->id.'][full_return]" data-closure-full min="0" max="1" inputmode="numeric" value="1"', false);
         $this->post('/daily-closings', [
             ...$this->closingData($stand, $product, 1, 0),
         ])->assertSessionHas('success');

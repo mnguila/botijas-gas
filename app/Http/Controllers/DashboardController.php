@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\ProductSale;
 use App\Models\ProductStandStock;
 use App\Models\Location;
+use App\Models\OperationalExpense;
 use App\Models\StockDamageEvent;
 use App\Services\InventoryBalances;
 use App\Services\SalesMetrics;
@@ -19,6 +20,14 @@ class DashboardController extends Controller
         $month = $request->validate(['month' => ['nullable', 'date_format:Y-m']])['month'] ?? now()->format('Y-m');
         $monthStart = CarbonImmutable::parse($month.'-01', config('app.timezone'));
         $user = $request->user();
+        $canViewDailyExpenses = $user->hasPermission('expenses.daily.view');
+        $canViewMonthlyExpenses = $user->hasPermission('expenses.monthly.view');
+        $today = CarbonImmutable::today(config('app.timezone'));
+        $expenses = OperationalExpense::query()->where('status', 'approved');
+        $canOpenExpenses = $user->hasPermission('expenses.create') || $user->hasPermission('expenses.view') || $user->hasPermission('expenses.approve');
+        $dailyExpenseCents = $canViewDailyExpenses ? (int) (clone $expenses)->whereDate('expense_date', $today->toDateString())->sum('amount_cents') : 0;
+        $monthlyExpenseCents = $canViewMonthlyExpenses ? (int) (clone $expenses)->whereDate('expense_date', '>=', $today->startOfMonth()->toDateString())
+            ->whereDate('expense_date', '<', $today->startOfMonth()->addMonth()->toDateString())->sum('amount_cents') : 0;
         $assignedStand = $user->salesLocation?->kind === 'physical' && $user->salesLocation->is_sales_point
             ? $user->salesLocation : null;
         $assignedStandStocks = $assignedStand
@@ -93,7 +102,6 @@ class DashboardController extends Controller
             return [
                 'product' => $product,
                 'available_quantity' => $sellable,
-                'low_stock' => $product->minimum_stock !== null && $sellable <= $product->minimum_stock,
                 'investment_cents' => $unitCostCents * $product->quantity,
                 'damaged_quantity' => $damaged,
                 'damaged_investment_cents' => $unitCostCents * $damaged,
@@ -117,7 +125,6 @@ class DashboardController extends Controller
         $unitProfitCents = $rows->sum('unit_profit_cents');
         $totalUnits = $rows->sum('available_quantity');
         $productCount = $products->count();
-        $lowStockRows = $rows->filter(fn (array $row) => $row['low_stock'])->values();
         $unpricedCount = $products->filter(fn (Product $product) => $product->quantity > 0 && (float) $product->purchase_price <= 0)->count();
         $topRows = $rows->filter(fn (array $row) => $row['investment_cents'] > 0)->take(6);
         $highestInvestmentCents = $topRows->max('investment_cents') ?? 0;
@@ -133,7 +140,7 @@ class DashboardController extends Controller
         $dailySalesQuantity = $salesMetrics === null ? null
             : collect($visibleSalesChannels)->sum(fn (string $channel) => $salesMetrics[$channel]['today_quantity']);
         return view('dashboard.index', compact(
-            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'totalUnits', 'productCount', 'lowStockRows', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'standOverview'
+            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'totalUnits', 'productCount', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'canViewDailyExpenses', 'canViewMonthlyExpenses', 'canOpenExpenses', 'dailyExpenseCents', 'monthlyExpenseCents', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'standOverview'
         ));
     }
 

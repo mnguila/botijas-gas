@@ -32,6 +32,8 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::middleware('permission:products.manage')->group(function () {
         Route::get('/products', [CatalogController::class, 'products'])->name('products.index');
+        Route::get('/products/create', [CatalogController::class, 'createProduct'])->name('products.create');
+        Route::get('/products/stock-report.pdf', [CatalogController::class, 'stockReport'])->name('products.stock.report');
         Route::post('/products', [CatalogController::class, 'storeProduct'])->name('products.store');
         Route::get('/products/{product}/edit', [CatalogController::class, 'editProduct'])->name('products.edit');
         Route::patch('/products/{product}', [CatalogController::class, 'updateProduct'])->name('products.update');
@@ -67,8 +69,6 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/damages/{damage}/cancel', [StockDamageController::class, 'cancel'])->whereNumber('damage')->middleware('permission:damages.central.manage')->name('damages.cancel');
     Route::get('/expenses', [OperationalExpenseController::class, 'index'])->name('expenses.index');
     Route::post('/expenses', [OperationalExpenseController::class, 'store'])->middleware('permission:expenses.create')->name('expenses.store');
-    Route::post('/expenses/{expense}/approve', [OperationalExpenseController::class, 'approve'])->middleware('permission:expenses.approve')->name('expenses.approve');
-    Route::post('/expenses/{expense}/reject', [OperationalExpenseController::class, 'reject'])->middleware('permission:expenses.approve')->name('expenses.reject');
     Route::post('/expenses/{expense}/cancel', [OperationalExpenseController::class, 'cancel'])->middleware('permission:expenses.approve')->name('expenses.cancel');
     Route::get('/expenses/{expense}/receipt', [OperationalExpenseController::class, 'receipt'])->name('expenses.receipt');
     Route::middleware('permission:sales.wholesale.create,sales.unit.create')->group(function () {

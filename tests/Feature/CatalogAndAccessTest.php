@@ -106,7 +106,10 @@ class CatalogAndAccessTest extends TestCase
         $this->actingAs($this->owner());
         $this->get('/')->assertRedirect('/dashboard');
         $this->get('/dashboard')->assertOk()->assertSee('Vendas de hoje');
-        $this->get('/products')->assertOk()->assertSee('Adicionar produto');
+        $this->get('/products')->assertOk()->assertSee('href="'.route('products.create').'"', false)
+            ->assertDontSee('name="brand"', false);
+        $this->get('/products/create')->assertOk()->assertSee('name="brand"', false)
+            ->assertSee('name="empty_quantity"', false);
         $this->get('/locations')->assertOk()->assertSee('Adicionar local de venda');
         $this->get('/access/users')->assertOk()->assertSee('Adicionar utilizador');
         $this->get('/access/groups')->assertOk()->assertSee('Adicionar grupo');
@@ -124,7 +127,7 @@ class CatalogAndAccessTest extends TestCase
         $this->assertSame(1, Product::count());
         $this->assertSame(50, Product::firstOrFail()->quantity);
         $this->assertSame('Botija doméstica de 9 kg', Product::firstOrFail()->description);
-        $this->get('/products')->assertOk()->assertSee('Botija doméstica de 9 kg');
+        $this->get('/products/'.Product::firstOrFail()->id.'/edit')->assertOk()->assertSee('Botija doméstica de 9 kg');
         $this->assertDatabaseHas('product_stock_entries', ['product_id' => Product::firstOrFail()->id, 'quantity_added' => 50, 'quantity_before' => 0, 'quantity_after' => 50, 'source' => 'initial']);
         $this->post('/products', ['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 50, 'purchase_price' => 680, 'reseller_price' => 750, 'unit_price' => 790])->assertSessionHasErrors('brand');
         $this->get('/locations')->assertOk()->assertSee('Nome do local físico')
@@ -137,27 +140,21 @@ class CatalogAndAccessTest extends TestCase
         $this->assertSame(1, Location::where('kind', 'physical')->count());
     }
 
-    public function test_minimum_stock_can_be_set_edited_and_warns_when_available_stock_reaches_it(): void
+    public function test_product_description_is_last_and_minimum_stock_is_removed(): void
     {
         $this->actingAs($this->owner());
         $data = ['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5,
-            'minimum_stock' => 5, 'purchase_price' => 100, 'reseller_price' => 130, 'unit_price' => 150];
+            'description' => 'Botija doméstica', 'purchase_price' => 100, 'reseller_price' => 130, 'unit_price' => 150];
+        $this->assertFalse(Schema::hasColumn('products', 'minimum_stock'));
+        $page = $this->get('/products/create')->assertOk()->assertDontSee('name="minimum_stock"', false);
+        $this->assertGreaterThan(strpos($page->getContent(), 'name="empty_quantity"'), strpos($page->getContent(), 'name="description"'));
+        $this->post('/products', [...$data, 'minimum_stock' => 5])->assertSessionHasErrors('minimum_stock');
         $this->post('/products', $data)->assertSessionHas('success');
         $product = Product::firstOrFail();
-        $this->assertSame(5, $product->minimum_stock);
-        $this->get('/products')->assertOk()->assertSee('Estoque baixo');
-        $this->get('/dashboard')->assertOk()->assertSee('Estoque baixo em 1 produto');
-
-        $this->post("/products/{$product->id}/stock", ['quantity_added' => 1])->assertSessionHas('success');
-        $this->get('/dashboard')->assertOk()->assertDontSee('Estoque baixo em 1 produto');
-        $product->update(['damaged_quantity' => 1]);
-        $this->get('/dashboard')->assertOk()->assertSee('Estoque baixo em 1 produto');
-
-        $this->patch("/products/{$product->id}", [...$data, 'minimum_stock' => null])->assertSessionHas('success');
-        $this->assertNull($product->fresh()->minimum_stock);
-        $this->get('/products')->assertOk()->assertDontSee('Estoque baixo');
-        $this->get('/dashboard')->assertOk()->assertDontSee('Estoque baixo em 1 produto');
-        $this->patch("/products/{$product->id}", [...$data, 'minimum_stock' => -1])->assertSessionHasErrors('minimum_stock');
+        $this->assertSame('Botija doméstica', $product->description);
+        $this->get("/products/{$product->id}/edit")->assertOk()->assertDontSee('name="minimum_stock"', false);
+        $this->patch("/products/{$product->id}", [...$data, 'minimum_stock' => 5])->assertSessionHasErrors('minimum_stock');
+        $this->get('/dashboard')->assertOk()->assertDontSee('Estoque baixo');
     }
 
     public function test_products_page_keeps_orphaned_stock_history_visible_without_failing(): void
@@ -297,7 +294,8 @@ class CatalogAndAccessTest extends TestCase
 
         $this->delete("/products/{$product->id}")->assertSessionHasErrors('product');
         $this->assertNotSoftDeleted('products', ['id' => $product->id]);
-        $this->get('/products')->assertOk()->assertSee('Não pode apagar')->assertSee('Botija 9Kg · Petro Gas')->assertSee('Botija para uso doméstico');
+        $this->get('/products')->assertOk()->assertSee('Não pode apagar')->assertSee('Botija 9Kg · Petro Gas');
+        $this->get("/products/{$product->id}/edit")->assertOk()->assertSee('Botija para uso doméstico');
         $this->assertSame($product->id, ProductStockEntry::firstOrFail()->product->id);
         $this->post('/products', ['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 1, 'purchase_price' => 690, 'reseller_price' => 760, 'unit_price' => 800])->assertSessionHasErrors('brand');
         $stockWithoutHistory = Product::create(['brand' => 'Com saldo', 'weight_kg' => 11, 'quantity' => 1, 'purchase_price' => 100, 'reseller_price' => 120, 'unit_price' => 130]);

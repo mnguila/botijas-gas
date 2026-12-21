@@ -10,14 +10,13 @@
         <div class="fields three">
             <label>Marca<input name="brand" maxlength="100" value="{{ old('brand', $product->brand) }}" required></label>
             <label>Peso (kg)<input type="number" name="weight_kg" min="1" max="999" value="{{ old('weight_kg', $product->weight_kg) }}" required></label>
-            <label>Estoque mínimo para alerta das botijas com gás <span class="muted">(opcional)</span><input type="number" name="minimum_stock" min="0" max="1000000000" value="{{ old('minimum_stock', $product->minimum_stock) }}" placeholder="Ex.: 10"></label>
             <label>Custo fornecedor (MT)<input type="number" name="purchase_price" step="0.01" min="0" value="{{ old('purchase_price', $product->purchase_price) }}" required></label>
             <label>Preço da venda de gás a grosso (MT) <span class="muted">(opcional)</span><input type="number" name="reseller_price" step="0.01" min="0" value="{{ old('reseller_price', (float) $product->reseller_price > 0 ? $product->reseller_price : '') }}"></label>
             <label>Preço da venda de gás por unidade (MT) <span class="muted">(opcional)</span><input type="number" name="unit_price" step="0.01" min="0" value="{{ old('unit_price', (float) $product->unit_price > 0 ? $product->unit_price : '') }}"></label>
             <label>Preço da venda de botija com gás (MT) <span class="muted">(opcional)</span><input type="number" name="unit_no_exchange_price" step="0.01" min="0" value="{{ old('unit_no_exchange_price', (float) $product->unit_no_exchange_price > 0 ? $product->unit_no_exchange_price : '') }}"></label>
             <label class="field-wide">Descrição do produto <span class="muted">(opcional)</span><textarea name="description" maxlength="1000" rows="3">{{ old('description', $product->description) }}</textarea></label>
         </div>
-        <p class="muted">O alerta aplica-se apenas às botijas com gás disponíveis. As vazias são contabilizadas no mesmo produto, sem preço de venda.</p>
+        <p class="muted">As botijas vazias são contabilizadas no mesmo produto, sem preço de venda.</p>
         <div class="form-actions"><button type="submit">Guardar alterações</button><a href="{{ route('products.index') }}">Cancelar</a></div>
     </form>
 </section>

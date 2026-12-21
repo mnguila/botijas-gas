@@ -22,7 +22,7 @@ class OperationalExpenseController extends Controller
         $this->authorizeAny($request);
         $data = $request->validate([
             'month' => ['nullable', 'date_format:Y-m'],
-            'status' => ['nullable', Rule::in(['all', 'pending', 'approved', 'rejected', 'cancelled'])],
+            'status' => ['nullable', Rule::in(['all', 'approved', 'rejected', 'cancelled'])],
         ]);
         $month = $data['month'] ?? now()->format('Y-m');
         $status = $data['status'] ?? 'all';
@@ -36,13 +36,12 @@ class OperationalExpenseController extends Controller
         $base = clone $query;
         if ($status !== 'all') $query->where('status', $status);
         $approvedCents = (int) (clone $base)->where('status', 'approved')->sum('amount_cents');
-        $pendingCents = (int) (clone $base)->where('status', 'pending')->sum('amount_cents');
         $byCategory = (clone $base)->where('status', 'approved')->selectRaw('category, SUM(amount_cents) as total_cents')->groupBy('category')->orderByDesc('total_cents')->get();
         return view('finance.expenses', [
             'expenses' => $query->orderByDesc('expense_date')->orderByDesc('id')->paginate(30)->withQueryString(),
             'categories' => config('finance.expense_categories'),
             'month' => $month, 'status' => $status, 'approvedCents' => $approvedCents,
-            'pendingCents' => $pendingCents, 'byCategory' => $byCategory,
+            'byCategory' => $byCategory,
         ]);
     }
 
@@ -67,38 +66,13 @@ class OperationalExpenseController extends Controller
                 'description' => trim($data['description']), 'amount_cents' => $amountCents,
                 'location_id' => $request->user()->sales_location_id,
                 'receipt_path' => $path, 'receipt_name' => $file ? basename($file->getClientOriginalName()) : null,
-                'status' => 'pending', 'created_by_user_id' => $request->user()->id,
+                'status' => 'approved', 'created_by_user_id' => $request->user()->id,
             ]);
         } catch (Throwable $exception) {
             if ($path) Storage::disk('local')->delete($path);
             throw $exception;
         }
-        return redirect()->route('expenses.index', ['month' => substr($data['expense_date'], 0, 7)])->with('success', 'Despesa registada e enviada para aprovação.');
-    }
-
-    public function approve(Request $request, OperationalExpense $expense)
-    {
-        abort_unless($request->user()->hasPermission('expenses.approve'), 403);
-        DB::transaction(function () use ($request, $expense) {
-            $expense = OperationalExpense::whereKey($expense->id)->lockForUpdate()->firstOrFail();
-            abort_unless($expense->status === 'pending', 409);
-            abort_if(! $request->user()->is_super_admin && $expense->created_by_user_id === $request->user()->id, 403);
-            $expense->update(['status' => 'approved', 'approved_by_user_id' => $request->user()->id, 'approved_at' => now()]);
-        });
-        return back()->with('success', 'Despesa aprovada e incluída nos totais operacionais.');
-    }
-
-    public function reject(Request $request, OperationalExpense $expense)
-    {
-        abort_unless($request->user()->hasPermission('expenses.approve'), 403);
-        $data = $request->validate(['reason' => ['required', 'string', 'max:500']]);
-        DB::transaction(function () use ($request, $expense, $data) {
-            $expense = OperationalExpense::whereKey($expense->id)->lockForUpdate()->firstOrFail();
-            abort_unless($expense->status === 'pending', 409);
-            abort_if(! $request->user()->is_super_admin && $expense->created_by_user_id === $request->user()->id, 403);
-            $expense->update(['status' => 'rejected', 'rejected_by_user_id' => $request->user()->id, 'rejected_at' => now(), 'rejection_reason' => trim($data['reason'])]);
-        });
-        return back()->with('success', 'Despesa rejeitada.');
+        return redirect()->route('expenses.index', ['month' => substr($data['expense_date'], 0, 7)])->with('success', 'Despesa registada.');
     }
 
     public function cancel(Request $request, OperationalExpense $expense)

@@ -25,7 +25,7 @@
                             <label>Banca ou posto
                                 <select name="stand_allocations[{{ $index }}][location_id]" data-stand-select required>
                                     <option value="">Selecione a banca</option>
-                                    @foreach($activeStands as $stand)<option value="{{ $stand->id }}" @selected(($standAllocation['location_id'] ?? '') == $stand->id)>{{ $stand->name }}</option>@endforeach
+                                    @foreach($activeStands as $stand)@php($currentTotal = (int) ($standTotals[$stand->id] ?? 0))<option value="{{ $stand->id }}" @selected(($standAllocation['location_id'] ?? '') == $stand->id)>{{ $stand->name }} · {{ number_format($currentTotal, 0, ',', '.') }} {{ $currentTotal === 1 ? 'já alocada' : 'já alocadas' }}</option>@endforeach
                                 </select>
                             </label>
                             <button type="button" class="allocation-trip-remove" data-allocation-remove aria-label="Remover banca">×</button>
@@ -33,7 +33,7 @@
                         <div class="allocation-stand-products">
                             @foreach($allocatableProducts as $product)
                                 <label class="allocation-stand-product">
-                                    <span><strong>{{ $product->label }}</strong><small>Central: {{ number_format($centralStock[$product->id] ?? 0, 0, ',', '.') }}</small></span>
+                                    <span><strong>{{ $product->label }}</strong><small>Central: {{ number_format($centralStock[$product->id] ?? 0, 0, ',', '.') }} · <span data-stand-current="{{ $product->id }}">Na banca: —</span></small></span>
                                     <input type="number" name="stand_allocations[{{ $index }}][quantities][{{ $product->id }}]" data-product-id="{{ $product->id }}" data-available="{{ $centralStock[$product->id] ?? 0 }}" min="0" max="1000000000" inputmode="numeric" placeholder="0" value="{{ $standAllocation['quantities'][$product->id] ?? '' }}" aria-label="Quantidade de {{ $product->label }}">
                                 </label>
                             @endforeach
@@ -147,6 +147,7 @@
 <script>
 const allocationTrip = document.querySelector('[data-allocation-trip]');
 if (allocationTrip) {
+    const currentByStand = @json($standCurrent);
     const list = allocationTrip.querySelector('[data-allocation-stands]');
     const add = allocationTrip.querySelector('[data-allocation-add]');
     const summary = allocationTrip.querySelector('[data-allocation-summary]');
@@ -160,6 +161,10 @@ if (allocationTrip) {
             const stand = row.querySelector('[data-stand-select]');
             stand.name = `stand_allocations[${index}][location_id]`;
             [...stand.options].forEach(option => option.disabled = option.value !== '' && option.value !== stand.value && selectedStands.includes(option.value));
+            row.querySelectorAll('[data-stand-current]').forEach(label => {
+                const current = stand.value ? Number(currentByStand[stand.value]?.[label.dataset.standCurrent] || 0) : null;
+                label.textContent = current === null ? 'Na banca: —' : `Na banca: ${current.toLocaleString('pt-MZ')}`;
+            });
             let standTotal = 0;
             row.querySelectorAll('[data-product-id]').forEach(input => {
                 input.name = `stand_allocations[${index}][quantities][${input.dataset.productId}]`;

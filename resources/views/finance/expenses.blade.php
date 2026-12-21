@@ -3,14 +3,13 @@
 @section('content')
 @php
     $canCreate = auth()->user()->hasPermission('expenses.create');
-    $canApprove = auth()->user()->hasPermission('expenses.approve');
-    $labels = ['pending' => 'Pendente', 'approved' => 'Aprovada', 'rejected' => 'Rejeitada', 'cancelled' => 'Anulada'];
+    $canCancel = auth()->user()->hasPermission('expenses.approve');
+    $labels = ['approved' => 'Registada', 'rejected' => 'Rejeitada', 'cancelled' => 'Anulada'];
 @endphp
 <div class="operations-heading"><div><span class="section-eyebrow">Vendas de botijas</span><h2 class="page-title">Despesas Operacionais</h2><p class="page-subtitle">Registe de forma simples os custos da atividade, como reparações, combustível e outros imprevistos.</p></div></div>
 
 <div class="dashboard-metrics finance-metrics">
-    <div class="dashboard-metric featured"><span class="metric-label">Despesas aprovadas · {{ $month }}</span><strong>{{ number_format($approvedCents / 100, 2, ',', '.') }} <small>MT</small></strong><span class="metric-help">Total confirmado no período</span></div>
-    <div class="dashboard-metric"><span class="metric-label">Por aprovar · {{ $month }}</span><strong>{{ number_format($pendingCents / 100, 2, ',', '.') }} <small>MT</small></strong><span class="metric-help">Aguardam decisão</span></div>
+    <div class="dashboard-metric featured"><span class="metric-label">Despesas operacionais · {{ $month }}</span><strong>{{ number_format($approvedCents / 100, 2, ',', '.') }} <small>MT</small></strong><span class="metric-help">Total registado, excluindo anulações</span></div>
 </div>
 
 @if($canCreate)
@@ -24,22 +23,19 @@
             <label>Comprovativo <span class="muted">(opcional, até 10 MB)</span><input type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png"></label>
             <label class="field-wide">O que aconteceu?<textarea name="description" rows="3" maxlength="2000" minlength="5" required placeholder="Explique a avaria, reparação ou outro motivo da despesa">{{ old('description') }}</textarea></label>
         </div>
-        <button type="submit">Enviar despesa para aprovação</button>
+        <button type="submit">Registar despesa</button>
     </form>
 </section>
 @endif
 
 <section class="panel">
-    <div class="operations-heading"><h2>Histórico de despesas</h2><form method="get" action="{{ route('expenses.index') }}" class="finance-filter"><label>Mês<input type="month" name="month" value="{{ $month }}"></label><label>Estado<select name="status">@foreach(['all' => 'Todos', 'pending' => 'Pendentes', 'approved' => 'Aprovadas', 'rejected' => 'Rejeitadas', 'cancelled' => 'Anuladas'] as $key => $label)<option value="{{ $key }}" @selected($status === $key)>{{ $label }}</option>@endforeach</select></label><button type="submit">Filtrar</button></form></div>
+    <div class="operations-heading"><h2>Histórico de despesas</h2><form method="get" action="{{ route('expenses.index') }}" class="finance-filter"><label>Mês<input type="month" name="month" value="{{ $month }}"></label><label>Estado<select name="status">@foreach(['all' => 'Todos', 'approved' => 'Registadas', 'rejected' => 'Rejeitadas anteriormente', 'cancelled' => 'Anuladas'] as $key => $label)<option value="{{ $key }}" @selected($status === $key)>{{ $label }}</option>@endforeach</select></label><button type="submit">Filtrar</button></form></div>
     <div class="tablewrap"><table><thead><tr><th>Data</th><th>Categoria</th><th>Registado por</th><th class="num">Valor</th><th>Estado</th><th>Comprovativo e ações</th></tr></thead><tbody>
     @forelse($expenses as $expense)
-        <tr><td>{{ $expense->expense_date->format('d/m/Y') }}</td><td><strong>{{ $expense->category }}</strong></td><td>{{ $expense->createdBy?->name ?? '—' }}</td><td class="num"><strong>{{ number_format($expense->amount_cents / 100, 2, ',', '.') }} MT</strong></td><td>{{ $labels[$expense->status] ?? $expense->status }}@if($expense->status === 'approved')<br><small class="muted">{{ $expense->approvedBy?->name }} · {{ $expense->approved_at?->format('d/m/Y H:i') }}</small>@endif </td><td>
+        <tr><td>{{ $expense->expense_date->format('d/m/Y') }}</td><td><strong>{{ $expense->category }}</strong></td><td>{{ $expense->createdBy?->name ?? '—' }}</td><td class="num"><strong>{{ number_format($expense->amount_cents / 100, 2, ',', '.') }} MT</strong></td><td>{{ $labels[$expense->status] ?? $expense->status }}</td><td>
             <button type="button" class="expense-detail-button" data-expense-detail data-expense-category="{{ $expense->category }}" data-expense-description="{{ $expense->description }}" data-expense-reason="{{ $expense->rejection_reason ?? $expense->cancellation_reason ?? '' }}" data-expense-status="{{ $labels[$expense->status] ?? $expense->status }}">Ver detalhes</button>
             @if($expense->receipt_path)<a class="small-link" href="{{ route('expenses.receipt', $expense) }}">Comprovativo</a>@else<span class="muted">Sem comprovativo</span>@endif
-            @if($canApprove && $expense->status === 'pending' && (auth()->user()->is_super_admin || $expense->created_by_user_id !== auth()->id()))
-                <form method="post" action="{{ route('expenses.approve', $expense) }}" class="finance-inline-form">@csrf<button type="submit">Aprovar</button></form>
-                <button type="button" class="expense-action-button" data-expense-action data-expense-action-url="{{ route('expenses.reject', $expense) }}" data-expense-action-title="Rejeitar despesa" data-expense-action-verb="Rejeitar">Rejeitar</button>
-            @elseif($canApprove && $expense->status === 'approved')
+            @if($canCancel && $expense->status === 'approved')
                 <button type="button" class="expense-action-button" data-expense-action data-expense-action-url="{{ route('expenses.cancel', $expense) }}" data-expense-action-title="Anular despesa" data-expense-action-verb="Anular">Anular</button>
             @endif
         </td></tr>
@@ -68,7 +64,7 @@
 </dialog>
 
 @if($byCategory->isNotEmpty())
-<section class="panel"><h2>Despesas aprovadas por categoria · {{ $month }}</h2><div class="tablewrap"><table><thead><tr><th>Categoria</th><th class="num">Total</th></tr></thead><tbody>@foreach($byCategory as $row)<tr><td>{{ $row->category }}</td><td class="num">{{ number_format($row->total_cents / 100, 2, ',', '.') }} MT</td></tr>@endforeach</tbody></table></div></section>
+<section class="panel"><h2>Despesas por categoria · {{ $month }}</h2><div class="tablewrap"><table><thead><tr><th>Categoria</th><th class="num">Total</th></tr></thead><tbody>@foreach($byCategory as $row)<tr><td>{{ $row->category }}</td><td class="num">{{ number_format($row->total_cents / 100, 2, ',', '.') }} MT</td></tr>@endforeach</tbody></table></div></section>
 @endif
 <style>.finance-metrics{margin:24px 0}.finance-filter{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.finance-filter label{min-width:140px}.finance-inline-form{display:inline-flex;gap:6px;align-items:center;margin:8px 7px 0 0}.finance-inline-form button{white-space:nowrap}.expense-detail-button,.expense-action-button{display:inline-flex;align-items:center;min-height:34px;margin:8px 7px 0 0;padding:7px 10px;border:1px solid #d8e6e3;border-radius:8px;background:#fff;color:#0a5960;font-size:12px;font-weight:700;cursor:pointer}.expense-detail-button:hover,.expense-action-button:hover{background:#eff7f5}.expense-modal-label{display:block;margin-top:20px;font-weight:700}.expense-modal-label textarea{display:block;width:100%;margin-top:8px;resize:vertical}#expense-detail-dialog,#expense-reason-dialog{overflow:auto}#expense-detail-dialog .sale-confirm-details dd{text-align:left;white-space:pre-wrap}#expense-detail-dialog .sale-confirm-details>div[hidden]{display:none}</style>
 @push('scripts')

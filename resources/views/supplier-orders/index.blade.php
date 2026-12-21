@@ -15,14 +15,14 @@
 <section class="panel">
     <h2>Preparar encomenda</h2>
     <form method="post" action="{{ route('supplier-orders.store') }}">@csrf
-        <div class="supplier-product-heading"><h3>Botijas vazias por produto</h3><span class="muted">Ajuste as quantidades a enviar</span></div>
+        <div class="supplier-product-heading"><h3>Botijas vazias por produto</h3><span class="muted">Indique as quantidades a encomendar</span></div>
         @if($products->isEmpty())
             <p class="muted">Não há botijas vazias disponíveis no armazém central.</p>
         @else
             <div class="supplier-product-grid">
                 @foreach($products as $row)
                     <label class="supplier-product-card"><span><strong>{{ $row['product']->label }}</strong><small>{{ number_format($row['available'], 0, ',', '.') }} vazias disponíveis</small></span>
-                        <input type="number" name="quantities[{{ $row['product']->id }}]" min="0" max="{{ min(1000000000, $row['available']) }}" value="{{ old('quantities.'.$row['product']->id, $row['available']) }}" aria-label="Quantidade de {{ $row['product']->label }}"></label>
+                        <input type="number" name="quantities[{{ $row['product']->id }}]" min="0" max="{{ min(1000000000, $row['available']) }}" value="{{ old('quantities.'.$row['product']->id, '') }}" inputmode="numeric" aria-label="Quantidade de {{ $row['product']->label }}"></label>
                 @endforeach
             </div>
             <button type="submit">Criar encomenda</button>

@@ -59,7 +59,7 @@ class GasStateInventoryTest extends TestCase
     {
         $this->signIn();
         $data = ['brand' => 'Petro Gas', 'weight_kg' => 9, 'description' => 'Botija doméstica',
-            'full_quantity' => 12, 'empty_quantity' => 7, 'minimum_stock' => 10,
+            'full_quantity' => 12, 'empty_quantity' => 7,
             'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160,
             'unit_no_exchange_price' => 240];
         $this->post('/products', $data)->assertSessionHas('success');
@@ -68,7 +68,6 @@ class GasStateInventoryTest extends TestCase
         $this->assertSame(1, Product::count());
         $this->assertSame(12, $product->quantity);
         $this->assertSame(7, $product->empty_quantity);
-        $this->assertSame(10, $product->minimum_stock);
         $this->assertSame(240.0, (float) $product->unit_no_exchange_price);
         $this->assertDatabaseHas('product_stock_entries', ['product_id' => $product->id,
             'stock_kind' => 'full', 'quantity_added' => 12]);
@@ -80,7 +79,7 @@ class GasStateInventoryTest extends TestCase
             ->assertViewHas('warehouseEmpty', 7)->assertViewHas('warehouseDamaged', 0)
             ->assertSee('Vazias no armazém')->assertSee('Botijas avariadas');
         preg_match('/<h2>Produtos registados<\/h2>.*?<tbody>(.*?)<\/tbody>/s', $response->getContent(), $rows);
-        $this->assertSame(1, substr_count($rows[1], '<tr>'));
+        $this->assertSame(1, substr_count($rows[1], 'data-product-row'));
         $this->assertSame(1, substr_count($rows[1], 'data-stock-open'));
         $this->assertSame(2, substr_count($response->getContent(), 'name="stock_kind"'));
         $response->assertSee('Adicionar estoque')->assertSee('Corrigir excesso')->assertSee('Com gás')->assertSee('Vazia');
@@ -123,16 +122,4 @@ class GasStateInventoryTest extends TestCase
         $this->assertSame(2, $product->fresh()->empty_quantity);
     }
 
-    public function test_only_full_stock_triggers_the_minimum_alert(): void
-    {
-        $this->signIn();
-        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9,
-            'quantity' => 11, 'empty_quantity' => 0, 'minimum_stock' => 10,
-            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
-        $this->get('/products')->assertDontSee('Estoque baixo');
-        $this->get('/dashboard')->assertViewHas('lowStockRows', fn ($rows) => $rows->isEmpty());
-        $product->update(['quantity' => 10, 'empty_quantity' => 100]);
-        $this->get('/products')->assertSee('Estoque baixo');
-        $this->get('/dashboard')->assertViewHas('lowStockRows', fn ($rows) => $rows->count() === 1);
-    }
 }

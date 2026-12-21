@@ -308,7 +308,7 @@ class SalesFlowTest extends TestCase
         $this->assertSame(8, $product->quantity);
         $this->assertSame(0.0, (float) $product->reseller_price);
         $this->assertSame(0.0, (float) $product->unit_price);
-        $this->get('/products')->assertOk()->assertSee('Pendente de preços')->assertSee('Por definir');
+        $this->get('/products')->assertOk()->assertSee('Pendente de preços');
         $this->get('/sales')->assertOk()->assertViewHas('sellableProducts', fn ($products) => $products->isEmpty());
         $this->get('/allocations')->assertOk()->assertViewHas('allocatableProducts', fn ($products) => $products->isEmpty());
 

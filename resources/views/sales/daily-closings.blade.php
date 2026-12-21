@@ -18,10 +18,12 @@
             @foreach($closingStands as $row)
                 @php($stand = $row['stand'])
                 @php($sentQuantity = $row['sent']->sum())
+                @php($stillAtStand = $row['standBalances']->sum() + $row['emptyBalances']->sum())
                 <a class="daily-closure-card {{ $locationId === $stand->id ? 'is-selected' : '' }}" data-closure-card="{{ $stand->id }}" href="{{ route('daily-closings.index', ['date' => $date, 'location_id' => $stand->id, 'history_date' => $historyDate]).'#banca-'.$stand->id }}" @if($locationId === $stand->id) aria-current="true" @endif>
                     <span class="daily-closure-card-heading"><strong>{{ $stand->name }}</strong><span class="daily-closure-status {{ $row['existing'] ? 'is-closed' : 'is-open' }}">{{ $row['existing'] ? 'Fecho concluído' : 'Por fechar' }}</span></span>
                     <span class="daily-closure-card-count">{{ number_format($sentQuantity, 0, ',', '.') }} <small>botijas enviadas no dia</small></span>
-                    @if($sentQuantity === 0)<span class="daily-closure-card-note">Saldo ou vendas pendentes de conferência</span>@endif
+                    @if($row['existing'] && $stillAtStand > 0)<span class="daily-closure-card-note">{{ number_format($stillAtStand, 0, ',', '.') }} {{ $stillAtStand === 1 ? 'botija continua alocada' : 'botijas continuam alocadas' }} à banca</span>
+                    @elseif($sentQuantity === 0)<span class="daily-closure-card-note">Saldo ou vendas pendentes de conferência</span>@endif
                     <span class="daily-closure-card-action">{{ $row['existing'] ? 'Ver fecho' : 'Abrir fecho' }} →</span>
                 </a>
             @endforeach
@@ -85,16 +87,18 @@
                                 <legend>{{ $product?->label ?? 'Produto #'.$productId }}</legend>
                                 <div class="daily-closure-product-context"><span>{{ number_format($balance, 0, ',', '.') }} com gás no saldo da banca</span>@if($digital['quantity'] > 0)<span>{{ number_format($digital['quantity'], 0, ',', '.') }} já vendidas no sistema</span>@endif</div>
                                 <div class="daily-closure-product-fields">
-                                    <label>Cheias devolvidas<input aria-label="Cheias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][full_return]" data-closure-full min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.full_return", min($balance, max(0, $quantity - $digital['quantity']))) : min($balance, max(0, $quantity - $digital['quantity'])) }}" required></label>
+                                    <label>Cheias devolvidas<input aria-label="Cheias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][full_return]" data-closure-full min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.full_return", $balance) : $balance }}" required></label>
                                     <label>Vazias recebidas<input aria-label="Vazias devolvidas de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_return]" data-closure-empty min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.empty_return", 0) : 0 }}" required></label>
-                                    <label>Vendidas sem troca<input aria-label="Vendas sem troca de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][no_exchange_quantity]" data-closure-noexchange min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.no_exchange_quantity", 0) : 0 }}" required></label>
+                                    @if((float) ($product?->unit_no_exchange_price ?? 0) > 0)
+                                        <label>Vendidas sem troca<input aria-label="Vendas sem troca de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][no_exchange_quantity]" data-closure-noexchange min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.no_exchange_quantity", 0) : 0 }}" required></label>
+                                    @endif
                                 </div>
                                 @if($emptyBalance > 0)
                                     <label class="daily-closure-old-empties">Vazias que já estavam na banca e regressaram<input aria-label="Vazias já na banca a devolver de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_stock_return]" data-closure-empty-stock-return min="0" max="{{ $emptyBalance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.empty_stock_return", $emptyBalance) : $emptyBalance }}" required></label>
                                 @else
                                     <input type="hidden" name="lines[{{ $productId }}][empty_stock_return]" data-closure-empty-stock-return value="0">
                                 @endif
-                                <div class="daily-closure-product-prices"><span>Gás: {{ number_format($product?->unit_price ?? 0, 2, ',', '.') }} MT</span><span>Botija com gás: {{ (float) ($product?->unit_no_exchange_price ?? 0) > 0 ? number_format($product->unit_no_exchange_price, 2, ',', '.').' MT' : 'Por definir' }}</span></div>
+                                <div class="daily-closure-product-prices"><span>Gás: {{ number_format($product?->unit_price ?? 0, 2, ',', '.') }} MT</span>@if((float) ($product?->unit_no_exchange_price ?? 0) > 0)<span>Botija com gás: {{ number_format($product->unit_no_exchange_price, 2, ',', '.') }} MT</span>@endif</div>
                             </fieldset>
                         @endforeach
                     </div>
@@ -105,6 +109,7 @@
                         <article><span>Total vendido</span><strong data-closure-total-value>0,00 MT</strong><small>Digital e papel, sem duplicar</small></article>
                     </div>
                     <p class="daily-closure-balance-message" data-closure-balance-message role="status"></p>
+                    <p class="muted">As botijas não devolvidas permanecem alocadas à banca e podem ser regularizadas num fecho posterior. Indique o motivo da diferença.</p>
                     <div class="fields daily-closure-notes">
                         <label data-closure-difference>Motivo das botijas por devolver <span class="muted">(obrigatório se ficarem cheias ou vazias na banca)</span><input name="difference_reason" maxlength="1000" value="{{ $isOldForm ? old('difference_reason') : '' }}" placeholder="Ex.: 2 botijas ainda não chegaram ao armazém"></label>
                         <label>Observação <span class="muted">(opcional)</span><input name="note" maxlength="1000" value="{{ $isOldForm ? old('note') : '' }}"></label>
@@ -214,24 +219,31 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
     const reasonInput = reason.querySelector('input');
     const message = form.querySelector('[data-closure-balance-message]');
     const submit = form.querySelector('button[type="submit"]');
+    const clamp = (value, maximum) => Math.max(0, Math.min(maximum, Math.trunc(Number(value) || 0)));
     const money = cents => `${new Intl.NumberFormat('pt-MZ', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(cents / 100)} MT`;
     const update = () => {
         let withExchange = 0;
         let withoutExchange = 0;
         let missing = 0;
-        let excess = 0;
         let emptyMissing = 0;
-        let emptyExcess = 0;
         rows.forEach(row => {
-            const full = Math.max(0, Number(row.querySelector('[data-closure-full]').value) || 0);
-            const empty = Math.max(0, Number(row.querySelector('[data-closure-empty]').value) || 0);
-            const noExchange = Math.max(0, Number(row.querySelector('[data-closure-noexchange]').value) || 0);
-            const emptyStockReturn = Math.max(0, Number(row.querySelector('[data-closure-empty-stock-return]').value) || 0);
+            const balance = Number(row.dataset.balance);
+            const fullInput = row.querySelector('[data-closure-full]');
+            const emptyInput = row.querySelector('[data-closure-empty]');
+            const noExchangeInput = row.querySelector('[data-closure-noexchange]');
+            const emptyStockInput = row.querySelector('[data-closure-empty-stock-return]');
+            const empty = clamp(emptyInput.value, balance);
+            emptyInput.value = String(empty);
+            const noExchange = noExchangeInput ? clamp(noExchangeInput.value, balance - empty) : 0;
+            if (noExchangeInput) noExchangeInput.value = String(noExchange);
+            const full = clamp(fullInput.value, balance - empty - noExchange);
+            fullInput.value = String(full);
+            fullInput.max = String(balance - empty - noExchange);
+            const emptyStockReturn = clamp(emptyStockInput.value, Number(row.dataset.emptyBalance));
+            emptyStockInput.value = String(emptyStockReturn);
             const difference = Number(row.dataset.balance) - full - empty - noExchange;
             missing += Math.max(0, difference);
-            excess += Math.max(0, -difference);
             emptyMissing += Math.max(0, Number(row.dataset.emptyBalance) - emptyStockReturn);
-            emptyExcess += Math.max(0, emptyStockReturn - Number(row.dataset.emptyBalance));
             withExchange += empty * Math.round(Number(row.dataset.exchangePrice) * 100);
             withoutExchange += noExchange * Math.round(Number(row.dataset.noexchangePrice) * 100);
         });
@@ -240,15 +252,40 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
         form.querySelector('[data-closure-total-value]').textContent = money(withExchange + withoutExchange + Number(form.dataset.digitalTotalCents || 0));
         reason.hidden = missing === 0 && emptyMissing === 0;
         reasonInput.required = missing > 0 || emptyMissing > 0;
-        submit.disabled = excess > 0 || emptyExcess > 0;
-        message.className = `daily-closure-balance-message ${excess || emptyExcess ? 'is-error' : missing || emptyMissing ? 'is-debt' : 'is-clear'}`;
-        message.textContent = excess || emptyExcess
-            ? 'As quantidades excedem o saldo da banca. Corrija antes de registar o fecho.'
-            : missing || emptyMissing
-                ? `${missing} cheia(s) e ${emptyMissing} vazia(s) por devolver. Indique o motivo da diferença.`
-                : 'Conferência completa: as vendas e as botijas devolvidas correspondem ao saldo da banca.';
+        submit.disabled = false;
+        message.className = `daily-closure-balance-message ${missing || emptyMissing ? 'is-debt' : 'is-clear'}`;
+        const pending = [
+            missing > 0 ? `${missing} ${missing === 1 ? 'cheia' : 'cheias'}` : null,
+            emptyMissing > 0 ? `${emptyMissing} ${emptyMissing === 1 ? 'vazia' : 'vazias'}` : null,
+        ].filter(Boolean);
+        message.textContent = pending.length
+            ? `${pending.join(' e ')} por devolver. Indique o motivo da diferença.`
+            : 'Conferência completa: as vendas e as botijas devolvidas correspondem ao saldo da banca.';
     };
-    form.addEventListener('input', update);
+    rows.forEach(row => {
+        row.dataset.previousEmpty = row.querySelector('[data-closure-empty]').value || '0';
+        row.dataset.previousNoexchange = row.querySelector('[data-closure-noexchange]')?.value || '0';
+    });
+    form.addEventListener('input', event => {
+        const row = event.target.closest('[data-closure-line]');
+        if (row && event.target.matches('[data-closure-empty], [data-closure-noexchange]')) {
+            const fullInput = row.querySelector('[data-closure-full]');
+            const balance = Number(row.dataset.balance);
+            const emptyInput = row.querySelector('[data-closure-empty]');
+            const noExchangeInput = row.querySelector('[data-closure-noexchange]');
+            const previousTotal = Number(fullInput.value || 0)
+                + Number(row.dataset.previousEmpty || 0)
+                + Number(row.dataset.previousNoexchange || 0);
+            if (event.target === emptyInput) emptyInput.value = String(clamp(emptyInput.value, balance - clamp(noExchangeInput?.value, balance)));
+            if (event.target === noExchangeInput) noExchangeInput.value = String(clamp(noExchangeInput.value, balance - clamp(emptyInput.value, balance)));
+            const empty = Number(emptyInput.value || 0);
+            const noExchange = Number(noExchangeInput?.value || 0);
+            fullInput.value = String(Math.max(0, Math.min(balance, previousTotal) - empty - noExchange));
+            row.dataset.previousEmpty = String(empty);
+            row.dataset.previousNoexchange = String(noExchange);
+        }
+        update();
+    });
     form.addEventListener('submit', event => {
         if (confirmedClosureForm === form) {
             confirmedClosureForm = null;
@@ -257,7 +294,7 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
         }
         event.preventDefault();
         pendingClosureForm = form;
-        const sum = selector => rows.reduce((total, row) => total + (Number(row.querySelector(selector).value) || 0), 0);
+        const sum = selector => rows.reduce((total, row) => total + (Number(row.querySelector(selector)?.value) || 0), 0);
         closureConfirmDialog.querySelector('[data-closure-confirm-stand]').textContent = form.dataset.standName;
         closureConfirmDialog.querySelector('[data-closure-confirm-date]').textContent = form.dataset.businessDate;
         closureConfirmDialog.querySelector('[data-closure-confirm-full]').textContent = sum('[data-closure-full]');

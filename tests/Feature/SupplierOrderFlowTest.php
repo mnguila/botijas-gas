@@ -33,6 +33,23 @@ class SupplierOrderFlowTest extends TestCase
             'empty_quantity' => $empty, 'damaged_quantity' => 0, 'purchase_price' => 100]);
     }
 
+    public function test_blank_quantities_are_ignored_but_at_least_one_quantity_is_required(): void
+    {
+        $this->actingAs($this->user());
+        $a = $this->product('Petro Gas', 10);
+        $b = $this->product('Galp', 5);
+
+        $this->get('/supplier-orders')->assertOk()
+            ->assertSee('name="quantities['.$a->id.']" min="0" max="10" value=""', false)
+            ->assertSee('name="quantities['.$b->id.']" min="0" max="5" value=""', false);
+        $this->post('/supplier-orders', ['quantities' => [$a->id => '', $b->id => '']])
+            ->assertSessionHasErrors('quantities');
+        $this->post('/supplier-orders', ['quantities' => [$a->id => '3', $b->id => '']])
+            ->assertSessionHas('success');
+        $this->assertDatabaseHas('supplier_order_items', ['product_id' => $a->id, 'quantity' => 3]);
+        $this->assertDatabaseMissing('supplier_order_items', ['product_id' => $b->id]);
+    }
+
     public function test_order_send_partial_receipts_and_warehouse_balances(): void
     {
         $this->actingAs($this->user());
@@ -43,7 +60,8 @@ class SupplierOrderFlowTest extends TestCase
         $balances = app(InventoryBalances::class);
 
         $this->get('/supplier-orders')->assertOk()->assertDontSee('name="supplier_name"', false)
-            ->assertDontSee('name="reference"', false)->assertDontSee('name="note"', false);
+            ->assertDontSee('name="reference"', false)->assertDontSee('name="note"', false)
+            ->assertSee('name="quantities['.$a->id.']" min="0" max="8" value=""', false);
         $this->post('/supplier-orders', ['quantities' => [$a->id => 6, $b->id => 3]])
             ->assertRedirect();
         $order = SupplierOrder::firstOrFail();
