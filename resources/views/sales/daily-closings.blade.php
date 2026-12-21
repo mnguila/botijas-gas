@@ -3,7 +3,7 @@
 @section('content')
 <div class="operations-heading">
     <div><span class="section-eyebrow">Armazém central</span><h2 class="page-title">Fecho diário das bancas</h2><p class="page-subtitle">Selecione a banca, confira as vendas já lançadas e registe as devoluções e as vendas que chegaram apenas em papel.</p></div>
-    @if(auth()->user()->canRegisterSales())<a class="small-link" href="{{ route('sales.index') }}">Ver vendas →</a>@endif
+    <div class="product-page-actions"><a class="small-link" href="{{ route('daily-closings.print', ['date' => $date]) }}" target="_blank" rel="noopener">Imprimir resumo do dia</a>@if(auth()->user()->canRegisterSales())<a class="small-link" href="{{ route('sales.index') }}">Ver vendas →</a>@endif</div>
 </div>
 
 <section class="panel">

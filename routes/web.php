@@ -84,6 +84,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     });
     Route::middleware('permission:sales.closings.manage')->group(function () {
         Route::get('/daily-closings', [DailyStandClosureController::class, 'index'])->name('daily-closings.index');
+        Route::get('/daily-closings/print', [DailyStandClosureController::class, 'printReport'])->name('daily-closings.print');
         Route::post('/daily-closings', [DailyStandClosureController::class, 'store'])->name('daily-closings.store');
         Route::post('/daily-closings/{closure}/cancel', [DailyStandClosureController::class, 'cancel'])->name('daily-closings.cancel');
     });

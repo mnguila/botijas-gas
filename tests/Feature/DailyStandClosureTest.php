@@ -54,6 +54,41 @@ class DailyStandClosureTest extends TestCase
         $this->assertSame(0, DailyStandClosure::count());
     }
 
+    public function test_printable_daily_report_separates_stand_sales_and_central_wholesale(): void
+    {
+        [$stand, $product] = $this->prepare();
+        $this->post('/daily-closings', $this->closingData($stand, $product))->assertSessionHas('success');
+        $wholesale = SaleOrder::create(['channel' => 'wholesale', 'created_by_user_id' => auth()->id(), 'sold_at' => now()]);
+        ProductSale::create(['sale_order_id' => $wholesale->id, 'product_id' => $product->id,
+            'channel' => 'wholesale', 'quantity' => 2, 'unit_price' => 140, 'unit_cost' => 100,
+            'sold_at' => now(), 'created_by_user_id' => auth()->id()]);
+        $cancelled = SaleOrder::create(['channel' => 'wholesale', 'created_by_user_id' => auth()->id(),
+            'sold_at' => now(), 'cancelled_at' => now()]);
+        ProductSale::create(['sale_order_id' => $cancelled->id, 'product_id' => $product->id,
+            'channel' => 'wholesale', 'quantity' => 5, 'unit_price' => 140, 'unit_cost' => 100,
+            'sold_at' => now(), 'created_by_user_id' => auth()->id()]);
+
+        $date = now()->toDateString();
+        $this->get('/daily-closings')->assertOk()->assertSee('Imprimir resumo do dia');
+        $this->get('/daily-closings/print?date='.$date)->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertViewHas('totalCents', 124000)
+            ->assertViewHas('wholesale', fn ($rows) => $rows->sum('quantity') === 2)
+            ->assertSee('Banca · '.$stand->name)
+            ->assertSee('Armazém central · Vendas a grosso')
+            ->assertSee('Imprimir / guardar PDF');
+        $this->get('/daily-closings/print?date='.now()->addDay()->toDateString())->assertSessionHasErrors('date');
+
+        $clerk = User::create(['name' => 'Banca', 'username' => 'banca', 'password' => 'password12345',
+            'is_active' => true, 'sales_location_id' => $stand->id]);
+        $clerk->directPermissions()->attach(Permission::firstOrCreate(
+            ['key' => 'sales.closings.manage'], ['label' => config('access.permissions')['sales.closings.manage']]
+        ));
+        $this->actingAs($clerk)->get('/daily-closings/print?date='.$date)->assertOk()
+            ->assertViewHas('totalCents', 96000)
+            ->assertDontSee('Armazém central · Vendas a grosso');
+    }
+
     public function test_closing_form_only_offers_sales_without_exchange_when_product_has_a_price(): void
     {
         [$stand, $product] = $this->prepare();

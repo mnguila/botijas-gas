@@ -85,6 +85,55 @@ class DailyStandClosureController extends Controller
         return view('sales.daily-closings', compact('date', 'historyDate', 'locationId', 'closingStands', 'selectedClosingStand', 'sentTotal', 'closedCount', 'products', 'history'));
     }
 
+    public function printReport(Request $request)
+    {
+        $date = $request->validate(['date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']])['date'];
+        $point = $request->user()->is_super_admin ? null : $request->user()->salesLocation;
+        abort_if($point && ! in_array($point->kind, ['physical', 'warehouse'], true), 403);
+        $standId = $point?->kind === 'physical' ? $point->id : null;
+
+        $closures = DailyStandClosure::with(['location', 'items.product'])
+            ->whereDate('business_date', $date)->whereNull('cancelled_at')
+            ->when($standId, fn ($query) => $query->where('location_id', $standId))
+            ->get()->keyBy('location_id');
+        $sales = ProductSale::with(['product', 'location'])
+            ->whereDate('sold_at', $date)->whereNull('cancelled_at')
+            ->whereHas('order', fn ($query) => $query->whereNull('cancelled_at'))
+            ->whereIn('channel', ['unit', 'wholesale'])->get()
+            ->filter(fn (ProductSale $sale) => $sale->quantity > $sale->refunded_quantity);
+        $standSales = $sales->where('channel', 'unit')
+            ->filter(fn (ProductSale $sale) => $sale->location?->kind === 'physical' && (! $standId || $sale->location_id === $standId))
+            ->groupBy('location_id');
+        $standIds = $standSales->keys()->merge($closures->keys())->unique();
+        $stands = Location::whereIn('id', $standIds)->orderBy('name')->get()->map(fn (Location $stand) => [
+            'location' => $stand,
+            'sales' => $this->reportLines($standSales->get($stand->id, collect())),
+            'closure' => $closures->get($stand->id),
+        ]);
+        $wholesale = $standId ? collect() : $this->reportLines($sales->where('channel', 'wholesale'));
+        $warehouseUnit = $standId ? collect() : $this->reportLines($sales->where('channel', 'unit')
+            ->filter(fn (ProductSale $sale) => $sale->location?->kind === 'warehouse'));
+        $totalCents = $stands->sum(fn (array $stand) => $stand['sales']->sum('amount_cents'))
+            + $wholesale->sum('amount_cents') + $warehouseUnit->sum('amount_cents');
+
+        return response()->view('sales.daily-closings-print', compact('date', 'stands', 'wholesale', 'warehouseUnit', 'totalCents', 'standId'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function reportLines($sales)
+    {
+        return $sales->groupBy(fn (ProductSale $sale) => $sale->product_id.'|'.($sale->channel === 'unit' && $sale->empty_product_id === null ? 'no_exchange' : 'exchange'))
+            ->map(function ($items) {
+                $first = $items->first();
+                return [
+                    'product' => $first->product?->label ?? 'Produto removido',
+                    'mode' => $first->channel === 'wholesale' ? 'Grosso' : ($first->empty_product_id === null ? 'Botija com gás' : 'Gás'),
+                    'quantity' => $items->sum(fn (ProductSale $sale) => $sale->quantity - $sale->refunded_quantity),
+                    'amount_cents' => $items->sum(fn (ProductSale $sale) => ($sale->quantity - $sale->refunded_quantity) * (int) round((float) $sale->unit_price * 100)),
+                ];
+            })->sortBy(fn (array $line) => $line['product'].'|'.$line['mode'])->values();
+    }
+
     public function store(Request $request, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)
     {
         $data = $request->validate([
