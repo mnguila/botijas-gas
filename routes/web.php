@@ -53,6 +53,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/allocations', [AllocationController::class, 'store'])->name('allocations.store');
         Route::patch('/allocations/{allocation}', [AllocationController::class, 'update'])->name('allocations.update');
         Route::post('/allocations/{allocation}/cancel', [AllocationController::class, 'cancel'])->name('allocations.cancel');
+        Route::post('/allocations/stands/{location}/cancel', [AllocationController::class, 'cancelStand'])->name('allocations.stands.cancel');
     });
     Route::middleware('permission:supplier-orders.request,supplier-orders.warehouse')->group(function () {
         Route::get('/supplier-orders', [SupplierOrderController::class, 'index'])->name('supplier-orders.index');

@@ -80,13 +80,22 @@
 
 <section class="panel">
     <h2>Alocações recentes</h2>
+    @forelse($allocationStands as $allocationStand)
+    @php($standAllocations = $allocationsByStand->get($allocationStand->id, collect()))
+    @php($activeAllocations = $standAllocations->whereNull('cancelled_at'))
+    <section class="allocation-history-stand">
+        <div class="allocation-history-stand-heading">
+            <div><h3>{{ $allocationStand->name }}</h3><small>{{ $activeAllocations->count() }} {{ $activeAllocations->count() === 1 ? 'alocação ativa' : 'alocações ativas' }} · {{ number_format($activeAllocations->sum('quantity'), 0, ',', '.') }} botijas</small></div>
+            @if(auth()->user()->is_super_admin && $activeAllocations->isNotEmpty())
+                <button type="button" class="allocation-cancel-all-button" data-allocation-cancel-open data-allocation-id="stand-{{ $allocationStand->id }}" data-url="{{ route('allocations.stands.cancel', $allocationStand) }}" data-description="Todas as {{ $activeAllocations->count() }} alocações ativas de {{ $allocationStand->name }} ({{ number_format($activeAllocations->sum('quantity'), 0, ',', '.') }} botijas)">Cancelar todas da banca</button>
+            @endif
+        </div>
     <div class="tablewrap"><table>
-        <thead><tr><th>Data</th><th>Viagem / camião</th><th>Produto</th><th>Banca</th><th class="num">Quantidade</th><th>Registado por</th><th>Observação</th><th>Correções</th></tr></thead>
-        <tbody>@forelse($allocations as $allocation)<tr>
+        <thead><tr><th>Data</th><th>Viagem / camião</th><th>Produto</th><th class="num">Quantidade</th><th>Registado por</th><th>Observação</th><th>Correções</th></tr></thead>
+        <tbody>@foreach($standAllocations as $allocation)<tr>
             <td>{{ $allocation->created_at->format('d/m/Y H:i') }}</td>
             <td>@if($allocation->dispatch)<strong>Viagem #{{ $allocation->dispatch->id }} · {{ $allocation->dispatch->truck_plate }}</strong><small class="sale-date">{{ $allocation->dispatch->driver_name }}</small>@else<span class="muted">Registo anterior</span>@endif</td>
             <td>{{ $allocation->product->label }} @if($allocation->cancelled_at)<small class="allocation-cancelled-label">Cancelada</small>@endif</td>
-            <td>{{ $allocation->location->name }}</td>
             <td class="num">{{ number_format($allocation->quantity, 0, ',', '.') }}</td>
             <td>{{ $allocation->createdBy?->name ?? '—' }}</td>
             <td>{{ $allocation->note ?? '—' }}</td>
@@ -110,9 +119,11 @@
                     </details>
                 @endif
             </td>
-        </tr>@empty<tr><td colspan="8" class="muted">Ainda não há alocações.</td></tr>@endforelse</tbody>
+        </tr>@endforeach</tbody>
     </table></div>
-    @if($allocations->hasPages())<nav class="history-pages" aria-label="Páginas das alocações">@if($allocations->previousPageUrl())<a href="{{ $allocations->previousPageUrl() }}">← Anterior</a>@endif<span>Página {{ $allocations->currentPage() }} de {{ $allocations->lastPage() }}</span>@if($allocations->nextPageUrl())<a href="{{ $allocations->nextPageUrl() }}">Próxima →</a>@endif</nav>@endif
+    </section>
+    @empty<p class="muted">Ainda não há alocações.</p>@endforelse
+    @if($allocationStands->hasPages())<nav class="history-pages" aria-label="Páginas das bancas">@if($allocationStands->previousPageUrl())<a href="{{ $allocationStands->previousPageUrl() }}">← Anterior</a>@endif<span>Página {{ $allocationStands->currentPage() }} de {{ $allocationStands->lastPage() }}</span>@if($allocationStands->nextPageUrl())<a href="{{ $allocationStands->nextPageUrl() }}">Próxima →</a>@endif</nav>@endif
 </section>
 @if(auth()->user()->is_super_admin)
 <dialog class="damage-dialog allocation-dialog" id="allocation-edit-dialog" aria-labelledby="allocation-edit-title">
@@ -134,7 +145,7 @@
     <form method="post" id="allocation-cancel-form">@csrf
         <input type="hidden" name="_allocation_action" value="cancel"><input type="hidden" name="_allocation_id">
         <h2 id="allocation-cancel-title">Cancelar alocação</h2>
-        <p class="muted">As botijas voltarão ao estoque central, se ainda estiverem disponíveis na banca.</p>
+        <p class="muted">As botijas voltarão ao estoque central se ainda estiverem disponíveis na banca. O cancelamento de todas as alocações é feito em conjunto; se alguma já depender de uma venda ou fecho, nenhuma será cancelada.</p>
         @if($errors->any() && old('_allocation_action') === 'cancel')<div class="stock-dialog-errors" role="alert">{{ $errors->first() }}</div>@endif
         <p class="allocation-dialog-description" data-allocation-cancel-description></p>
         <label class="allocation-cancel-reason">Motivo do cancelamento<textarea name="cancellation_reason" rows="3" maxlength="500" required></textarea></label>

@@ -38,9 +38,11 @@ class AllocationController extends Controller
             $stand->id => $products->sum(fn (Product $product) => (int) ($standStock->get($product->id)?->get($stand->id) ?? 0) - (int) ($standDamaged->get($product->id)?->get($stand->id) ?? 0)),
         ]);
         $overallTotal = $products->sum('quantity') - $centralDamaged->sum() - $products->sum(fn (Product $product) => $standDamaged->get($product->id)?->sum() ?? 0);
-        $allocations = ProductAllocation::with(['product', 'location', 'createdBy', 'dispatch', 'cancelledBy', 'revisions.changedBy', 'revisions.oldProduct', 'revisions.newProduct', 'revisions.oldLocation', 'revisions.newLocation'])->latest('id')->paginate(30);
+        $allocationStands = Location::whereIn('id', ProductAllocation::select('location_id'))->orderBy('name')->paginate(10);
+        $allocationsByStand = ProductAllocation::with(['product', 'location', 'createdBy', 'dispatch', 'cancelledBy', 'revisions.changedBy', 'revisions.oldProduct', 'revisions.newProduct', 'revisions.oldLocation', 'revisions.newLocation'])
+            ->whereIn('location_id', $allocationStands->pluck('id'))->latest('id')->get()->groupBy('location_id');
 
-        return view('allocations.index', compact('products', 'allocatableProducts', 'stands', 'activeStands', 'standStock', 'standDamaged', 'standCurrent', 'centralStock', 'centralDamaged', 'inTransitStock', 'centralTotal', 'inTransitTotal', 'standTotals', 'overallTotal', 'allocations'));
+        return view('allocations.index', compact('products', 'allocatableProducts', 'stands', 'activeStands', 'standStock', 'standDamaged', 'standCurrent', 'centralStock', 'centralDamaged', 'inTransitStock', 'centralTotal', 'inTransitTotal', 'standTotals', 'overallTotal', 'allocationStands', 'allocationsByStand'));
     }
 
     public function store(Request $request, InventoryBalances $balances)
@@ -233,6 +235,42 @@ class AllocationController extends Controller
         });
 
         return redirect()->route('allocations.index')->with('success', 'Alocação cancelada. As botijas voltaram ao estoque central.');
+    }
+
+    public function cancelStand(Request $request, Location $location, InventoryBalances $balances)
+    {
+        abort_unless($request->user()->is_super_admin, 403);
+        abort_unless($location->kind === 'physical' && $location->is_sales_point, 404);
+        $data = $request->validate(['cancellation_reason' => ['required', 'string', 'max:500']]);
+
+        DB::transaction(function () use ($request, $location, $balances, $data) {
+            Location::whereKey($location->id)->lockForUpdate()->firstOrFail();
+            $entries = ProductAllocation::where('location_id', $location->id)->whereNull('cancelled_at')
+                ->orderBy('id')->lockForUpdate()->get();
+            if ($entries->isEmpty()) {
+                throw ValidationException::withMessages(['cancellation_reason' => 'Esta banca não tem alocações ativas para cancelar.']);
+            }
+            foreach ($entries as $entry) $this->assertCorrectable($entry);
+            $quantities = $entries->groupBy('product_id')->map(fn ($rows) => $rows->sum('quantity'));
+            foreach ($quantities->keys()->sort() as $productId) $balances->lockProduct((int) $productId, true);
+            $stocks = ProductStandStock::where('location_id', $location->id)
+                ->whereIn('product_id', $quantities->keys())->orderBy('product_id')->lockForUpdate()->get()->keyBy('product_id');
+            foreach ($quantities as $productId => $quantity) {
+                $stock = $stocks->get($productId);
+                if (! $stock || $stock->available_quantity < $quantity) {
+                    throw ValidationException::withMessages(['cancellation_reason' => 'Não é possível cancelar todas: parte das botijas já saiu do estoque da banca.']);
+                }
+            }
+            foreach ($quantities as $productId => $quantity) $stocks[$productId]->decrement('quantity', $quantity);
+            foreach ($entries as $entry) {
+                $entry->update([
+                    'cancelled_at' => now(), 'cancelled_by_user_id' => $request->user()->id,
+                    'cancellation_reason' => trim($data['cancellation_reason']),
+                ]);
+            }
+        });
+
+        return redirect()->route('allocations.index')->with('success', 'Alocações da banca canceladas. As botijas voltaram ao estoque central.');
     }
 
     private function assertCorrectable(ProductAllocation $entry): void
