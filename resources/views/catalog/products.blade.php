@@ -4,7 +4,7 @@
 <div class="operations-heading"><div><span class="section-eyebrow">Catálogo</span><h2 class="page-title">Produtos</h2></div>
     <div class="product-page-actions"><a class="small-link product-create-link" href="{{ route('products.create') }}">Adicionar produto</a>@if(auth()->user()->hasPermission('documents.print'))<a class="small-link stock-report-link" href="{{ route('products.stock.report') }}">Imprimir relatório de estoque</a>@endif</div>
 </div>
-<p class="page-subtitle">Consulte os saldos de botijas com gás e vazias. As avarias são acompanhadas no menu Botijas avariadas.</p>
+<p class="page-subtitle">Consulte os saldos de botijas com gás e vazias. “Fora do armazém” inclui bancas, botijas em trânsito e vazias no fornecedor. As avarias são acompanhadas no menu Botijas avariadas.</p>
 <div class="daily-closure-summary product-warehouse-summary" aria-label="Botijas físicas no armazém central">
     <article><span>Botijas no armazém central</span><strong>{{ number_format($warehouseFull + $warehouseEmpty, 0, ',', '.') }}</strong><small>Cheias e vazias, incluindo avariadas</small></article>
     <article><span>Com gás no armazém</span><strong>{{ number_format($warehouseFull, 0, ',', '.') }}</strong><small>Inclui as avariadas</small></article>
@@ -18,26 +18,31 @@
         <input id="product-list-search" type="search" placeholder="Escreva a marca ou o peso da botija" autocomplete="off" aria-controls="registered-products-table">
     </label>
     <div class="tablewrap"><table id="registered-products-table">
-        <thead><tr><th>Produto</th><th class="num">Cheias</th><th class="num">Vazias no armazém</th><th class="num">Total no armazém</th><th>Estoque</th><th>Ações</th></tr></thead>
+        <thead><tr><th>Produto</th><th class="num">Cheias disponíveis</th><th class="num">Vazias no armazém</th><th class="num">Total no armazém</th><th class="num">Fora do armazém</th><th class="num">Total da empresa</th><th>Estoque</th><th>Ações</th></tr></thead>
         <tbody>@forelse($products as $product)
-            @php($fullCentral = (int) $centralAvailable[$product->id] + $product->damaged_quantity)
+            @php($fullCentral = max(0, (int) $centralAvailable[$product->id]))
+            @php($fullCentralPhysical = (int) $centralPhysical[$product->id])
             @php($emptyCentral = (int) $centralEmpty[$product->id])
-            @php($fullAvailable = max(0, $product->quantity - $damagedTotals[$product->id]))
+            @php($outside = $outsideBalances[$product->id])
+            @php($outsideTotal = $outside['full'] + $outside['empty'])
             <tr data-product-row data-product-name="{{ $product->label }}">
                 <td><strong>{{ $product->label }}</strong>
                     @unless($product->isReadyForSale())<br><small class="muted">Pendente de preços para venda</small>@endunless
                 </td>
                 <td class="num"><strong>{{ number_format($fullCentral, 0, ',', '.') }}</strong>
-                    <small class="sale-date">{{ number_format($fullAvailable, 0, ',', '.') }} disponíveis · {{ number_format($damagedTotals[$product->id], 0, ',', '.') }} avariadas à parte</small>
+                    <small class="sale-date">{{ number_format($product->damaged_quantity, 0, ',', '.') }} {{ $product->damaged_quantity === 1 ? 'avariada' : 'avariadas' }} à parte</small>
                 </td>
                 <td class="num"><strong>{{ number_format($emptyCentral, 0, ',', '.') }}</strong><small class="sale-date">{{ number_format($product->empty_quantity, 0, ',', '.') }} no total da empresa</small></td>
-                <td class="num"><strong>{{ number_format($fullCentral + $emptyCentral, 0, ',', '.') }}</strong></td>
+                <td class="num"><strong>{{ number_format($fullCentralPhysical + $emptyCentral, 0, ',', '.') }}</strong><small class="sale-date">Inclui avariadas</small></td>
+                <td class="num"><strong>{{ number_format($outsideTotal, 0, ',', '.') }}</strong><small class="sale-date">{{ number_format($outside['full'], 0, ',', '.') }} com gás · {{ number_format($outside['empty'], 0, ',', '.') }} vazias</small></td>
+                <td class="num"><strong>{{ number_format($product->quantity + $product->empty_quantity, 0, ',', '.') }}</strong><small class="sale-date">Dentro + fora</small></td>
 
                 <td><div class="table-actions product-stock-actions">
                     <button class="smallbtn" type="button" data-stock-open data-stock-id="{{ $product->id }}" data-stock-label="{{ $product->label }}" data-stock-action="{{ route('products.stock.add', $product) }}">Adicionar estoque</button>
                     <button class="smallbtn secondary" type="button" data-correction-open data-correction-id="{{ $product->id }}" data-correction-label="{{ $product->label }}" data-correction-action="{{ route('products.stock.correct', $product) }}" data-correction-full="{{ max(0, $centralAvailable[$product->id]) }}" data-correction-empty="{{ max(0, $centralEmpty[$product->id]) }}">Corrigir excesso</button>
                 </div></td>
                 <td><div class="table-actions product-actions">
+                    <a class="small-link" href="{{ route('products.history', $product) }}">Histórico</a>
                     <a class="small-link" href="{{ route('products.edit', $product) }}">Editar</a>
                     @if($product->stock_entries_exists || $product->quantity > 0 || $product->empty_quantity > 0)
                         <span class="muted" title="Só é possível apagar produtos sem estoque e sem histórico de movimentos">Não pode apagar</span>
@@ -46,8 +51,8 @@
                     @endif
                 </div></td>
             </tr>
-        @empty<tr><td colspan="6" class="muted">Ainda não há produtos.</td></tr>@endforelse
-            @if($products->isNotEmpty())<tr id="product-search-empty" hidden><td colspan="6" class="muted">Nenhum produto corresponde à pesquisa.</td></tr>@endif
+        @empty<tr><td colspan="8" class="muted">Ainda não há produtos.</td></tr>@endforelse
+            @if($products->isNotEmpty())<tr id="product-search-empty" hidden><td colspan="8" class="muted">Nenhum produto corresponde à pesquisa.</td></tr>@endif
         </tbody>
     </table></div>
 </section>

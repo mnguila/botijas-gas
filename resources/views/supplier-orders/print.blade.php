@@ -25,6 +25,7 @@
         th{padding:11px 12px;background:#eaf4ef;color:#29574f;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
         td{padding:13px 12px;border-bottom:1px solid #dfe8e5;vertical-align:top}
         th:last-child,td:last-child{text-align:right;white-space:nowrap}
+        .guides-table th:last-child,.guides-table td:last-child{text-align:left;white-space:normal}
         tfoot td{border-top:2px solid #138d72;border-bottom:0;font-weight:800}
         .footnote{margin:18px 0 0;color:#64777a;font-size:12px}
         .signatures{display:grid;grid-template-columns:1fr 1fr;gap:42px;margin-top:70px}
@@ -38,13 +39,19 @@
     <div class="print-actions"><a href="{{ route('supplier-orders.show', $order) }}">← Voltar à encomenda</a><button type="button" onclick="window.print()">Imprimir / guardar PDF</button></div>
     <main class="sheet">
         <header><div><span class="brand">Botija POS</span><h1>Nota de encomenda</h1></div><div class="number">N.º {{ str_pad((string) $order->id, 6, '0', STR_PAD_LEFT) }}<small>Reposição de botijas vazias</small></div></header>
-        <div class="meta"><div><span>Data da encomenda</span><strong>{{ $order->created_at->format('d/m/Y H:i') }}</strong></div><div><span>Registada por</span><strong>{{ $order->createdBy?->name ?? 'Utilizador removido' }}</strong></div></div>
-        <h2>Produtos encomendados</h2>
-        <table><thead><tr><th>Produto</th><th>Quantidade de botijas vazias</th></tr></thead>
-            <tbody>@foreach($order->items->sortBy('id') as $item)<tr><td>{{ $item->product?->label ?? 'Produto removido' }}</td><td>{{ number_format($item->quantity, 0, ',', '.') }}</td></tr>@endforeach</tbody>
-            <tfoot><tr><td>Total</td><td>{{ number_format($order->items->sum('quantity'), 0, ',', '.') }}</td></tr></tfoot>
+        <div class="meta"><div><span>Data da encomenda</span><strong>{{ $order->created_at->format('d/m/Y H:i') }}</strong></div><div><span>Receção concluída</span><strong>{{ $order->received_at?->format('d/m/Y H:i') ?? 'Data não registada' }}</strong></div><div><span>Registada por</span><strong>{{ $order->createdBy?->name ?? 'Utilizador removido' }}</strong></div></div>
+        <h2>Produtos recebidos</h2>
+        <table><thead><tr><th>Produto</th><th>Quantidade de botijas vazias</th><th>Recebidas com gás</th></tr></thead>
+            <tbody>@foreach($order->items->sortBy('id') as $item)<tr><td>{{ $item->product?->label ?? 'Produto removido' }}</td><td>{{ number_format($item->quantity, 0, ',', '.') }}</td><td>{{ number_format($item->received_quantity, 0, ',', '.') }}</td></tr>@endforeach</tbody>
+            <tfoot><tr><td>Total</td><td>{{ number_format($order->items->sum('quantity'), 0, ',', '.') }}</td><td>{{ number_format($order->items->sum('received_quantity'), 0, ',', '.') }}</td></tr></tfoot>
         </table>
-        <p class="footnote">Documento referente às quantidades de botijas vazias destinadas à reposição.</p>
+        <h2 style="margin-top:28px">Guias de entrega do fornecedor</h2>
+        <table class="guides-table"><thead><tr><th>N.º da guia</th><th>Data da receção</th><th>Produtos e quantidades</th></tr></thead><tbody>
+            @foreach($order->items->flatMap(fn ($item) => $item->receipts->map(fn ($receipt) => ['product' => $item->product?->label ?? 'Produto removido', 'receipt' => $receipt]))->groupBy(fn ($row) => $row['receipt']->supplier_guide_reference ?? 'Não registada anteriormente') as $guide => $rows)
+                <tr><td>{{ $guide }}</td><td>{{ $rows->min(fn ($row) => $row['receipt']->received_at)?->format('d/m/Y') ?? '—' }}</td><td>@foreach($rows as $row){{ $row['product'] }}: {{ number_format($row['receipt']->quantity, 0, ',', '.') }}@unless($loop->last)<br>@endunless @endforeach</td></tr>
+            @endforeach
+        </tbody></table>
+        <p class="footnote">Documento emitido após a receção completa da encomenda.</p>
         <div class="signatures"><div>Preparado por</div><div>Recebido por</div></div>
     </main>
 </body>

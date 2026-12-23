@@ -78,7 +78,15 @@ class SupplierOrderFlowTest extends TestCase
 
         $itemA = $order->items()->where('product_id', $a->id)->firstOrFail();
         $itemB = $order->items()->where('product_id', $b->id)->firstOrFail();
-        $this->post("/supplier-orders/{$order->id}/items/{$itemA->id}/receipts", ['quantity' => 2])->assertSessionHas('success');
+        $this->get("/supplier-orders/{$order->id}")->assertOk()
+            ->assertSee('data-supplier-receive-open', false)
+            ->assertSee('id="supplier-receive-dialog"', false)
+            ->assertSee('N.º da guia de entrega do fornecedor');
+        $receiveA = "/supplier-orders/{$order->id}/items/{$itemA->id}/receipts";
+        $this->post($receiveA, ['quantity' => 2])->assertSessionHasErrors('supplier_guide_reference');
+        $this->post($receiveA, ['quantity' => 2, 'supplier_guide_reference' => '   '])->assertSessionHasErrors('supplier_guide_reference');
+        $this->assertSame(0, SupplierOrderReceipt::count());
+        $this->post($receiveA, ['quantity' => 2, 'supplier_guide_reference' => '  GD-001  '])->assertSessionHas('success');
         $this->assertSame('partial', $order->fresh()->status);
         $this->get('/supplier-orders')->assertDontSee('data-url="'.route('supplier-orders.cancel', $order).'"', false);
         $this->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => 'Pedido duplicado'])->assertSessionHasErrors('order');
@@ -88,9 +96,16 @@ class SupplierOrderFlowTest extends TestCase
         $this->assertSame(2, $balances->centralEmptyQuantity($a->fresh()));
         $this->assertSame(4, $balances->atSupplierQuantity($a->fresh()));
         $this->assertSame(1, SupplierOrderReceipt::count());
-        $this->post("/supplier-orders/{$order->id}/items/{$itemA->id}/receipts", ['quantity' => 5])->assertSessionHasErrors('quantity');
-        $this->post("/supplier-orders/{$order->id}/items/{$itemA->id}/receipts", ['quantity' => 4])->assertSessionHas('success');
-        $this->post("/supplier-orders/{$order->id}/items/{$itemB->id}/receipts", ['quantity' => 3])->assertSessionHas('success');
+        $this->assertDatabaseHas('supplier_order_receipts', ['supplier_order_item_id' => $itemA->id,
+            'quantity' => 2, 'supplier_guide_reference' => 'GD-001',
+            'full_before' => 2, 'full_after' => 4, 'empty_before' => 10, 'empty_after' => 8]);
+        $this->get("/supplier-orders/{$order->id}")->assertSee('GD-001');
+        $this->get(route('products.history', $a))->assertSee('Guia GD-001');
+        $this->get(route('products.history', $a))->assertSee('Cheias: 2')->assertSee('Vazias: 10')
+            ->assertSee('Cheias: 4')->assertSee('Vazias: 8');
+        $this->post($receiveA, ['quantity' => 5, 'supplier_guide_reference' => 'GD-002'])->assertSessionHasErrors('quantity');
+        $this->post($receiveA, ['quantity' => 4, 'supplier_guide_reference' => 'GD-002'])->assertSessionHas('success');
+        $this->post("/supplier-orders/{$order->id}/items/{$itemB->id}/receipts", ['quantity' => 3, 'supplier_guide_reference' => 'GD-002'])->assertSessionHas('success');
         $this->assertSame('received', $order->fresh()->status);
         $this->get('/dashboard')->assertDontSee('notification-badge');
         $this->assertSame(0, $balances->atSupplierQuantity($a->fresh()));
@@ -117,6 +132,7 @@ class SupplierOrderFlowTest extends TestCase
         $this->assertSame('sent', $order->fresh()->status);
         $this->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => '  Pedido duplicado  '])->assertSessionHas('success');
         $this->assertSame('cancelled', $order->fresh()->status);
+        $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
         $this->assertSame('Pedido duplicado', $order->fresh()->cancellation_reason);
         $this->assertSame(auth()->id(), $order->fresh()->cancelled_by_user_id);
         $this->assertSame(10, app(InventoryBalances::class)->centralEmptyQuantity($product->fresh()));
@@ -147,7 +163,7 @@ class SupplierOrderFlowTest extends TestCase
         $this->post("/supplier-orders/{$order->id}/cancel")->assertForbidden();
         $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção')->assertDontSee('Cancelar encomenda');
         $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção');
-        $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 2])->assertSessionHas('success');
+        $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 2, 'supplier_guide_reference' => 'GD-003'])->assertSessionHas('success');
         $this->assertSame('received', $order->fresh()->status);
     }
 
@@ -185,15 +201,21 @@ class SupplierOrderFlowTest extends TestCase
         $second = $this->product('Galp', 5);
         $this->actingAs($manager)->post('/supplier-orders', ['quantities' => [$first->id => 4, $second->id => 3]])->assertRedirect();
         $order = SupplierOrder::firstOrFail();
+        $this->get("/supplier-orders/{$order->id}")->assertDontSee('Imprimir nota de encomenda');
+        $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
+        $firstItem = $order->items()->where('product_id', $first->id)->firstOrFail();
+        $secondItem = $order->items()->where('product_id', $second->id)->firstOrFail();
+        $this->post("/supplier-orders/{$order->id}/items/{$firstItem->id}/receipts", ['quantity' => 4, 'supplier_guide_reference' => 'GUIA-001'])->assertSessionHas('success');
+        $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
+        $this->post("/supplier-orders/{$order->id}/items/{$secondItem->id}/receipts", ['quantity' => 3, 'supplier_guide_reference' => 'GUIA-002'])->assertSessionHas('success');
         $response = $this->get("/supplier-orders/{$order->id}/print")->assertOk()
             ->assertSee('Nota de encomenda')->assertSee($first->label)->assertSee($second->label)
             ->assertSee('Quantidade de botijas vazias')->assertSee('Imprimir / guardar PDF')
+            ->assertSee('GUIA-001')->assertSee('GUIA-002')->assertSee('Produtos recebidos')
             ->assertDontSee('Custo fornecedor')->assertDontSee('Preço');
         $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
         $this->get("/supplier-orders/{$order->id}")->assertSee('Imprimir nota de encomenda');
 
         $this->actingAs($this->user(false))->get("/supplier-orders/{$order->id}/print")->assertForbidden();
-        $this->actingAs($manager)->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => 'Pedido cancelado pelo cliente'])->assertSessionHas('success');
-        $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
     }
 }

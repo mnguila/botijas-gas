@@ -3,12 +3,18 @@
 namespace App\Http\Controllers;
 
 use App\Models\Location;
+use App\Models\DailyStandClosureItem;
 use App\Models\Product;
+use App\Models\ProductAllocation;
+use App\Models\ProductSale;
 use App\Models\ProductStockEntry;
 use App\Models\ProductStandStock;
+use App\Models\StockDamageEvent;
+use App\Models\SupplierOrderItem;
 use App\Services\InventoryBalances;
 use App\Services\StockReportPdf;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -18,16 +24,20 @@ class CatalogController extends Controller
     public function products(InventoryBalances $balances)
     {
         $products = Product::withExists('stockEntries')->orderBy('brand')->orderBy('weight_kg')->get();
-        $standDamaged = ProductStandStock::selectRaw('product_id, SUM(damaged_quantity) as total')
-            ->groupBy('product_id')->pluck('total', 'product_id');
-        $warehouseFull = $products->sum(fn (Product $product) => $balances->centralPhysicalQuantity($product));
-        $warehouseEmpty = $products->sum(fn (Product $product) => $balances->centralEmptyQuantity($product));
+        $centralPhysical = $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralPhysicalQuantity($product)]);
+        $centralEmpty = $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralEmptyQuantity($product)]);
+        $warehouseFull = $centralPhysical->sum();
+        $warehouseEmpty = $centralEmpty->sum();
         $warehouseDamaged = $products->sum('damaged_quantity');
         return view('catalog.products', [
             'products' => $products,
-            'centralAvailable' => $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralQuantity($product)]),
-            'centralEmpty' => $products->mapWithKeys(fn (Product $product) => [$product->id => $balances->centralEmptyQuantity($product)]),
-            'damagedTotals' => $products->mapWithKeys(fn (Product $product) => [$product->id => $product->damaged_quantity + (int) ($standDamaged[$product->id] ?? 0)]),
+            'centralPhysical' => $centralPhysical,
+            'centralAvailable' => $products->mapWithKeys(fn (Product $product) => [$product->id => $centralPhysical[$product->id] - $product->damaged_quantity]),
+            'centralEmpty' => $centralEmpty,
+            'outsideBalances' => $products->mapWithKeys(fn (Product $product) => [$product->id => [
+                'full' => $product->quantity - $centralPhysical[$product->id],
+                'empty' => $product->empty_quantity - $centralEmpty[$product->id],
+            ]]),
             'archivedProducts' => Product::onlyTrashed()->orderByDesc('deleted_at')->get(),
             'stockEntries' => ProductStockEntry::with(['product', 'createdBy'])->latest('id')->paginate(50),
             'warehouseFull' => $warehouseFull,
@@ -39,6 +49,80 @@ class CatalogController extends Controller
     public function createProduct()
     {
         return view('catalog.create-product');
+    }
+
+    public function productHistory(Product $product, Request $request)
+    {
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+        $filters = array_filter($filters, fn ($value) => $value !== null && $value !== '');
+        $events = collect();
+        $add = function ($date, string $type, int $quantity, string $place, string $description, string $user, string $status = 'Registado', ?int $balanceBefore = null, ?int $balanceAfter = null, ?int $emptyBefore = null, ?int $emptyAfter = null) use ($events) {
+            if ($quantity === 0 || $date === null) return;
+            $events->push(compact('date', 'type', 'quantity', 'place', 'description', 'user', 'status', 'balanceBefore', 'balanceAfter', 'emptyBefore', 'emptyAfter'));
+        };
+
+        foreach (ProductStockEntry::with('createdBy')->where('product_id', $product->id)->get() as $entry) {
+            $kind = $entry->stock_kind === 'empty' ? 'vazias' : 'com gás';
+            $isCorrection = $entry->source === 'correction';
+            $add($entry->created_at, $isCorrection ? 'Correção de estoque' : 'Entrada de estoque',
+                $isCorrection ? -(int) $entry->quantity_removed : (int) $entry->quantity_added,
+                'Armazém central', ($entry->note ?: ($entry->source === 'opening' ? 'Saldo inicial registado no sistema' : 'Entrada')).' · '.$kind,
+                $entry->createdBy?->name ?? '—', 'Registado', (int) $entry->quantity_before, (int) $entry->quantity_after);
+        }
+        foreach (ProductAllocation::with(['location', 'createdBy'])->where('product_id', $product->id)->get() as $allocation) {
+            $add($allocation->created_at, 'Alocação à banca', (int) $allocation->quantity,
+                $allocation->location?->name ?? 'Local removido', 'Saída do armazém para a banca',
+                $allocation->createdBy?->name ?? '—', $allocation->cancelled_at ? 'Cancelada' : 'Ativa');
+        }
+        foreach (ProductSale::with(['order', 'location', 'createdBy'])->where('product_id', $product->id)->get() as $sale) {
+            $add($sale->sold_at ?? $sale->created_at, $sale->channel === 'wholesale' ? 'Venda a grosso' : 'Venda por unidade',
+                (int) $sale->quantity, $sale->location?->name ?? 'Armazém central',
+                'Venda #'.($sale->sale_order_id ?? $sale->id).($sale->truck_plate ? ' · '.$sale->truck_plate : ''),
+                $sale->createdBy?->name ?? '—', $sale->cancelled_at || $sale->order?->cancelled_at ? 'Cancelada' : 'Registada');
+        }
+        foreach (DailyStandClosureItem::with(['closure.location', 'closure.createdBy'])->where('product_id', $product->id)->get() as $item) {
+            $closure = $item->closure;
+            if (! $closure) continue;
+            $place = $closure->location?->name ?? 'Banca removida';
+            $status = $closure->cancelled_at ? 'Cancelado' : 'Confirmado';
+            $user = $closure->createdBy?->name ?? '—';
+            $add($closure->created_at, 'Cheias devolvidas', (int) $item->full_return_quantity, $place, 'Fecho diário #'.$closure->id, $user, $status);
+            $add($closure->created_at, 'Vazias devolvidas', (int) $item->empty_return_quantity + (int) $item->empty_stock_return_quantity, $place, 'Fecho diário #'.$closure->id, $user, $status);
+        }
+        foreach (StockDamageEvent::with('createdBy')->where('product_id', $product->id)->get() as $damage) {
+            $add($damage->created_at, $damage->kind === 'supplier_replacement' ? 'Reposição de avariadas' : 'Avaria / devolução',
+                (int) $damage->quantity, 'Armazém central', $damage->reason ?? 'Ocorrência #'.$damage->id,
+                $damage->createdBy?->name ?? '—', $damage->cancelled_at ? 'Cancelada' : 'Registada');
+        }
+        foreach (SupplierOrderItem::with(['order.createdBy', 'receipts.createdBy'])->where('product_id', $product->id)->get() as $item) {
+            $order = $item->order;
+            if (! $order) continue;
+            $add($order->created_at, 'Encomenda ao fornecedor', (int) $item->quantity,
+                'Fornecedor', 'Encomenda #'.$order->id.' · vazias enviadas', $order->createdBy?->name ?? '—',
+                $order->status === 'cancelled' ? 'Cancelada' : 'Registada');
+            foreach ($item->receipts as $receipt) {
+                $add($receipt->received_at ?? $receipt->created_at, 'Receção da encomenda', (int) $receipt->quantity,
+                    'Armazém central', 'Encomenda #'.$order->id.' · vazias convertidas em cheias'.($receipt->supplier_guide_reference ? ' · Guia '.$receipt->supplier_guide_reference : ''), $receipt->createdBy?->name ?? '—',
+                    'Registado', $receipt->full_before, $receipt->full_after, $receipt->empty_before, $receipt->empty_after);
+            }
+        }
+
+        $events = $events
+            ->filter(fn ($event) => (! isset($filters['from']) || $event['date']->toDateString() >= $filters['from'])
+                && (! isset($filters['to']) || $event['date']->toDateString() <= $filters['to']))
+            ->sortByDesc(fn ($event) => $event['date']->timestamp)->values();
+        if ($request->routeIs('products.history.print')) {
+            return response()->view('catalog.product-history-print', compact('product', 'events', 'filters'))
+                ->header('Cache-Control', 'private, no-store');
+        }
+        $page = LengthAwarePaginator::resolveCurrentPage();
+        $history = new LengthAwarePaginator($events->forPage($page, 50)->values(), $events->count(), 50, $page,
+            ['path' => $request->url(), 'query' => $filters]);
+
+        return view('catalog.product-history', compact('product', 'history', 'filters'));
     }
 
     public function stockReport(Request $request, InventoryBalances $balances, StockReportPdf $pdf)

@@ -19,7 +19,7 @@
                 @endif
                 <label>Matrícula do camião<input name="truck_plate" maxlength="30" value="{{ old('truck_plate', $assignedPoint?->plate) }}" placeholder="Ex.: ABC-123-MP" @readonly($assignedPoint?->plate) required></label>
                 <label>Nome do motorista<input name="driver_name" maxlength="100" value="{{ old('driver_name') }}" required></label>
-                <label class="field-wide">Cliente<select name="customer_id"><option value="" data-discount="0">Cliente genérico</option>@foreach($customers as $customer)<option value="{{ $customer->id }}" data-discount="{{ $customer->wholesale_discount }}" @selected(old('form_type') === 'wholesale' && old('customer_id') == $customer->id)>{{ $customer->name }}@if($customer->nuit) · NUIT {{ $customer->nuit }}@endif</option>@endforeach</select></label>
+                <label class="field-wide">Cliente<select name="customer_id"><option value="" data-discount="0">Cliente genérico</option>@foreach($customers as $customer)<option value="{{ $customer->id }}" data-discount="{{ $customer->wholesale_discount }}" data-discount-products="{{ $customer->wholesale_discount_all_products ? 'all' : $customer->discountProducts->pluck('id')->join(',') }}" @selected(old('form_type') === 'wholesale' && old('customer_id') == $customer->id)>{{ $customer->name }}@if($customer->nuit) · NUIT {{ $customer->nuit }}@endif</option>@endforeach</select></label>
             </div>
             <div class="sale-items-heading"><strong>Produtos da venda a grosso</strong><small>Adicione cada tipo de botija com a respectiva quantidade. Todos ficarão na mesma venda e guia.</small></div>
             <div class="sale-items" data-sale-items>
@@ -140,17 +140,17 @@
         @php($confirmedClosure = $order->channel === 'unit' ? $confirmedClosures->get($order->location_id.'|'.$order->sold_at->toDateString()) : null)
         <tr>
             <td><strong>#{{ $orderNumber }}</strong><small class="sale-date">{{ $order->sold_at->format('d/m/Y H:i') }}</small></td>
-            <td><div class="sale-lines">@foreach($order->items as $item)<div><strong>{{ $item->product->label }}</strong></div>@endforeach</div>
+            <td><div class="sale-lines">@foreach($order->items as $item)<div><strong>{{ $item->product?->label ?? 'Produto removido #'.$item->product_id }}</strong></div>@endforeach</div>
                 <details class="sale-history-details"><summary>Detalhes e ações</summary>
                     <p><strong>Tipo:</strong> {{ $order->channel === 'wholesale' ? 'Grosso' : 'Unidade' }}</p>
                     <p><strong>Cliente:</strong> {{ $order->customer?->name ?? 'Cliente genérico' }}@if($order->customer?->nuit) · NUIT {{ $order->customer->nuit }}@endif</p>
                     <p><strong>Destino / posto:</strong> @if($order->channel === 'wholesale'){{ $order->truck_plate }} · {{ $order->driver_name }}@if($order->location) · Origem: {{ $order->location->name }}@endif @else{{ $order->location?->name ?? '—' }}@endif</p>
                     <p><strong>Registado por:</strong> {{ $order->createdBy?->name ?? '—' }}</p>
                     @foreach($order->items as $item)
-                        <p>{{ $item->product->label }}: {{ number_format($item->quantity - $item->refunded_quantity, 0, ',', '.') }} × {{ number_format($item->unit_price, 2, ',', '.') }} MT @if($order->channel === 'unit') · {{ $item->empty_product_id ? 'Venda de gás' : 'Venda de botija com gás' }} @endif @if($item->unit_discount > 0) · Desconto: {{ number_format($item->unit_discount, 2, ',', '.') }} MT por botija @endif</p>
+                        <p>{{ $item->product?->label ?? 'Produto removido #'.$item->product_id }}: {{ number_format($item->quantity - $item->refunded_quantity, 0, ',', '.') }} × {{ number_format($item->unit_price, 2, ',', '.') }} MT @if($order->channel === 'unit') · {{ $item->empty_product_id ? 'Venda de gás' : 'Venda de botija com gás' }} @endif @if($item->unit_discount > 0) · Desconto: {{ number_format($item->unit_discount, 2, ',', '.') }} MT por botija @endif</p>
                         @if($item->refunded_quantity > 0)<p>{{ number_format($item->refunded_quantity, 0, ',', '.') }} reembolsadas</p>@endif
                         @foreach($item->damageEvents as $event)<p>{{ $event->kind === 'exchange' ? 'Troca' : 'Reembolso' }} de {{ $event->quantity }} · {{ $event->reason }}</p>@endforeach
-                        @if(!$order->cancelled_at && !$confirmedClosure && !$order->dailyClosure && $item->quantity > $item->refunded_quantity && ($order->channel === 'wholesale' ? $canWholesale : $canUnit))<button type="button" class="smallbtn" data-damaged-return data-return-url="{{ route('sales.return', $item) }}" data-return-product="{{ $item->product->label }}" data-return-max="{{ $item->quantity - $item->refunded_quantity }}">Troca / reembolso</button>@endif
+                        @if($item->product && !$order->cancelled_at && !$confirmedClosure && !$order->dailyClosure && $item->quantity > $item->refunded_quantity && ($order->channel === 'wholesale' ? $canWholesale : $canUnit))<button type="button" class="smallbtn" data-damaged-return data-return-url="{{ route('sales.return', $item) }}" data-return-product="{{ $item->product->label }}" data-return-max="{{ $item->quantity - $item->refunded_quantity }}">Troca / reembolso</button>@endif
                     @endforeach
                     @if(!$order->cancelled_at && $order->items->isNotEmpty())<div class="table-actions">@if($order->channel === 'wholesale' && auth()->user()->hasPermission('documents.print'))<a class="small-link" href="{{ route('sales.delivery-guide', $order->items->first()) }}">Guia PDF</a>@endif @if($confirmedClosure || $order->dailyClosure)@if(auth()->user()->hasPermission('sales.closings.manage'))<a class="small-link" href="{{ route('daily-closings.index', ['date' => ($confirmedClosure ?? $order->dailyClosure)->business_date->toDateString(), 'location_id' => $order->location_id]) }}">Ver fecho</a>@else<span class="muted">Fecho confirmado</span>@endif @elseif(!$hasReturns)<button class="smallbtn danger" type="button" data-cancel-sale data-cancel-url="{{ route('sales.cancel', $order->items->first()) }}" data-cancel-id="{{ $order->items->first()->id }}" data-cancel-number="{{ $orderNumber }}" data-cancel-quantity="{{ $orderQuantity }}">Cancelar</button>@endif</div>@elseif($order->cancelled_at)<div class="cancel-sale-details"><strong>Motivo do cancelamento:</strong><p>{{ $order->cancellation_reason ?? 'Motivo não registado anteriormente.' }}</p></div>@endif
                 </details>
@@ -256,6 +256,8 @@ document.querySelectorAll('[data-sale-items]').forEach(list => {
         let amountCents = 0;
         const discountCents = form.querySelector('[name="form_type"]').value === 'wholesale'
             ? Math.round(Number(customerSelect.selectedOptions[0]?.dataset.discount || 0) * 100) : 0;
+        const eligibleProducts = customerSelect.selectedOptions[0]?.dataset.discountProducts || 'all';
+        let discountedItems = 0;
         let discountExceedsPrice = false;
         rows().forEach((row, index) => {
             row.querySelector('[data-item-product]').name = `items[${index}][product_id]`;
@@ -268,13 +270,15 @@ document.querySelectorAll('[data-sale-items]').forEach(list => {
             const priceCents = Math.round(Number(withoutExchange ? selectedProduct?.dataset.noExchangePrice || 0 : selectedProduct?.dataset.price || 0) * 100);
             if (saleMode) saleMode.setCustomValidity(withoutExchange && selectedProduct?.value && priceCents <= 0 ? 'Este produto ainda não tem preço para a venda de botija com gás.' : '');
             const quantity = Number(row.querySelector('[data-item-quantity]').value || 0);
-            if (priceCents > 0 && discountCents > priceCents) discountExceedsPrice = true;
-            amountCents += Math.max(0, priceCents - discountCents) * quantity;
+            const itemDiscount = eligibleProducts === 'all' || eligibleProducts.split(',').includes(selectedProduct?.value) ? discountCents : 0;
+            if (itemDiscount > 0 && selectedProduct?.value) discountedItems += quantity;
+            if (priceCents > 0 && itemDiscount > priceCents) discountExceedsPrice = true;
+            amountCents += Math.max(0, priceCents - itemDiscount) * quantity;
         });
         customerSelect.setCustomValidity(discountExceedsPrice ? 'O desconto do cliente excede o preço de revendedor de um dos produtos.' : '');
         if (discountNote) discountNote.textContent = discountExceedsPrice
             ? 'O desconto deste cliente excede o preço de um dos produtos selecionados.'
-            : discountCents > 0 ? `Desconto de ${new Intl.NumberFormat('pt-MZ', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(discountCents / 100)} MT por botija incluído no total.` : 'Sem desconto nesta venda.';
+            : discountedItems > 0 ? `Desconto de ${new Intl.NumberFormat('pt-MZ', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(discountCents / 100)} MT em ${discountedItems} botija(s) elegível(eis), incluído no total.` : 'Sem desconto nos produtos selecionados.';
         add.disabled = rows().length >= Math.min(20, rows()[0].querySelector('[data-item-product]').options.length - 1);
         count.textContent = rows().length === 1 ? '1 produto nesta venda' : `${rows().length} produtos nesta venda`;
         total.textContent = new Intl.NumberFormat('pt-MZ', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(amountCents / 100) + ' MT';
@@ -326,7 +330,9 @@ document.querySelectorAll('form[data-sale-confirm]').forEach(form => {
         saleConfirmDialog.querySelector('[data-sale-confirm-message]').textContent = `Confirma o registo desta ${type.toLowerCase()}?`;
         saleConfirmDialog.querySelector('[data-sale-confirm-customer]').textContent = customer.selectedOptions[0]?.textContent.trim() || 'Cliente genérico';
         const discount = Number(customer.selectedOptions[0]?.dataset.discount || 0);
-        saleConfirmDialog.querySelector('[data-sale-confirm-discount-row]').hidden = discount <= 0 || type !== 'Venda a grosso';
+        const eligible = customer.selectedOptions[0]?.dataset.discountProducts || 'all';
+        const discounted = [...form.querySelectorAll('[data-item-product]')].some(input => input.value && (eligible === 'all' || eligible.split(',').includes(input.value)));
+        saleConfirmDialog.querySelector('[data-sale-confirm-discount-row]').hidden = discount <= 0 || !discounted || type !== 'Venda a grosso';
         saleConfirmDialog.querySelector('[data-sale-confirm-discount]').textContent = new Intl.NumberFormat('pt-MZ', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(discount) + ' MT';
         saleConfirmDialog.querySelector('[data-sale-confirm-destination]').textContent = destination || '—';
         saleConfirmDialog.querySelector('[data-sale-confirm-total]').textContent = form.querySelector('[data-sale-total]').textContent;

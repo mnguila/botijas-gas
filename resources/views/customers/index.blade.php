@@ -27,7 +27,7 @@
             <td><strong>{{ $customer->name }}</strong></td>
             <td>{{ $customer->type === 'person' ? 'Pessoa' : 'Organização' }}</td>
             <td>{{ $customer->nuit ?: 'Por preencher' }}</td>
-            <td>{{ number_format($customer->wholesale_discount, 2, ',', '.') }} MT / botija</td>
+            <td>{{ number_format($customer->wholesale_discount, 2, ',', '.') }} MT / botija<br><small class="muted">{{ $customer->wholesale_discount_all_products ? 'Todos os tipos' : $customer->discountProducts->pluck('label')->join(', ') }}</small></td>
             <td><div class="customer-contact-tags">@foreach($customer->contacts as $contact)<span><b>{{ ['email' => 'Email', 'phone' => 'Telefone', 'mobile' => 'Telemóvel'][$contact->type] ?? $contact->type }}:</b> {{ $contact->value }}</span>@endforeach</div></td>
             <td class="product-description">{{ $customer->physical_address }}</td>
             <td><span class="pill {{ $customer->is_active ? 'active-pill' : 'cancelled-pill' }}">{{ $customer->is_active ? 'Activo' : 'Inactivo' }}</span></td>

@@ -1069,7 +1069,8 @@ class SalesFlowTest extends TestCase
         $dashboard = $this->get('/dashboard')->assertViewHas('totalUnits', 3)
             ->assertViewHas('damagedUnits', 2)->assertViewHas('warehouseTotal', 5);
         $this->assertMatchesRegularExpression('/<span class="metric-label">Botijas disponíveis<\/span>\s*<strong>3<\/strong>/', $dashboard->getContent());
-        $this->get('/products')->assertSee('3 disponíveis')->assertSee('2 avariadas à parte');
+        $productsPage = $this->get('/products')->assertSee('Cheias disponíveis');
+        $this->assertMatchesRegularExpression('/<strong>3<\/strong>\s*<small class="sale-date">2 avariadas à parte<\/small>/', $productsPage->getContent());
         $this->get('/allocations')->assertViewHas('centralTotal', 3)->assertViewHas('overallTotal', 3);
         $this->assertDatabaseHas('product_stock_entries', ['product_id' => $product->id, 'quantity_added' => 5, 'damaged_quantity_added' => 0]);
         $this->post('/products', ['brand' => 'Outra', 'weight_kg' => 6, 'quantity' => 1, 'damaged_quantity' => 1, 'purchase_price' => 100])->assertSessionHasErrors('damaged_quantity');
@@ -1129,7 +1130,8 @@ class SalesFlowTest extends TestCase
         $this->assertSame(10, $product->fresh()->quantity);
         $this->assertSame(1, $product->fresh()->damaged_quantity);
         $this->get('/sales')->assertViewHas('centralStock', fn ($stock) => $stock[$product->id] === 9);
-        $this->get('/products')->assertViewHas('warehouseFull', 10)->assertViewHas('warehouseDamaged', 1);
+        $productsPage = $this->get('/products')->assertViewHas('warehouseFull', 10)->assertViewHas('warehouseDamaged', 1);
+        $this->assertMatchesRegularExpression('/<strong>9<\/strong>\s*<small class="sale-date">1 avariada à parte<\/small>/', $productsPage->getContent());
         $this->assertDatabaseHas('stock_damage_events', ['product_id' => $product->id,
             'kind' => 'supplier_replacement', 'quantity' => 2, 'source_damage_event_id' => $damage->id,
             'supplier_name' => 'Fornecedor A', 'reference' => 'TR-42']);

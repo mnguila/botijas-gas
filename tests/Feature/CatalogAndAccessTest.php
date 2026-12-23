@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\ProductAllocation;
 use App\Models\ProductStandStock;
 use App\Models\ProductStockEntry;
+use App\Models\SupplierOrder;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,50 @@ use Tests\TestCase;
 class CatalogAndAccessTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_product_history_combines_stock_allocations_and_supplier_receipts_without_prices(): void
+    {
+        $owner = $this->owner();
+        $this->actingAs($owner);
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 5, 'empty_quantity' => 3, 'purchase_price' => 100]);
+        $opening = ProductStockEntry::create(['product_id' => $product->id, 'created_by_user_id' => $owner->id,
+            'quantity_added' => 5, 'quantity_before' => 0, 'quantity_after' => 5, 'source' => 'initial', 'stock_kind' => 'full']);
+        $opening->forceFill(['created_at' => now()->subDays(2)])->save();
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        ProductAllocation::create(['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2, 'created_by_user_id' => $owner->id]);
+        $order = SupplierOrder::create(['status' => 'received', 'created_by_user_id' => $owner->id]);
+        $item = $order->items()->create(['product_id' => $product->id, 'quantity' => 1, 'received_quantity' => 1]);
+        $item->receipts()->create(['quantity' => 1, 'created_by_user_id' => $owner->id, 'received_at' => now()]);
+
+        $this->get('/products')->assertOk()->assertSee(route('products.history', $product));
+        $this->get(route('products.history', $product))->assertOk()
+            ->assertSee('Entrada de estoque')->assertSee('Alocação à banca')
+            ->assertSee('Encomenda ao fornecedor')->assertSee('Receção da encomenda')
+            ->assertSee('Saldo anterior')->assertSee('Saldo depois')
+            ->assertSee('<th class="num">Saldo anterior</th>', false)->assertSee('<th class="num">Saldo depois</th>', false)
+            ->assertSee('Imprimir histórico')
+            ->assertSee('Banca Centro')->assertDontSee('100,00 MT');
+        $this->get(route('products.history.print', $product))->assertOk()
+            ->assertSee('Imprimir / guardar PDF')->assertSee('Receção da encomenda')
+            ->assertSee('Banca Centro')->assertDontSee('100,00 MT');
+        $today = now()->toDateString();
+        $filtered = $this->get(route('products.history', ['product' => $product, 'from' => $today, 'to' => $today]))->assertOk()
+            ->assertSee('Receção da encomenda')->assertDontSee('Entrada de estoque');
+        $filtered->assertSee('from='.$today.'&amp;to='.$today, false);
+        $this->get(route('products.history.print', ['product' => $product, 'from' => $today, 'to' => $today]))->assertOk()
+            ->assertSee('Período:')->assertSee('Receção da encomenda')->assertDontSee('Entrada de estoque');
+        $this->get(route('products.history', ['product' => $product, 'from' => $today]))->assertOk()->assertDontSee('Entrada de estoque');
+        $this->get(route('products.history', ['product' => $product, 'to' => now()->subDay()->toDateString()]))
+            ->assertOk()->assertSee('Entrada de estoque')->assertDontSee('Receção da encomenda');
+        $this->get(route('products.history', ['product' => $product, 'from' => $today, 'to' => now()->subDay()->toDateString()]))
+            ->assertSessionHasErrors('to');
+
+        $operator = User::create(['name' => 'Gestor de produtos', 'username' => 'gestor_produtos',
+            'password' => 'password12345', 'is_active' => true]);
+        $operator->directPermissions()->attach(Permission::firstOrCreate(['key' => 'products.manage'], ['label' => 'Gerir produtos e estoque']));
+        $this->actingAs($operator)->get(route('products.history', $product))->assertOk()->assertDontSee('Imprimir histórico');
+        $this->get(route('products.history.print', $product))->assertForbidden();
+    }
 
     private function owner(): User
     {

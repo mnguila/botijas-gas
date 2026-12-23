@@ -16,6 +16,34 @@ class CustomerDiscountTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_customer_discount_can_be_limited_to_selected_products(): void
+    {
+        $this->actingAs($this->owner());
+        $first = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $second = Product::create(['brand' => 'Galp', 'weight_kg' => 6, 'quantity' => 10,
+            'purchase_price' => 80, 'reseller_price' => 100, 'unit_price' => 120]);
+        $this->post('/customers', [
+            'name' => 'Cliente seletivo', 'type' => 'organization', 'nuit' => '400987654',
+            'physical_address' => 'Maputo', 'is_active' => 1, 'wholesale_discount' => 20,
+            'discount_scope' => 'selected', 'discount_product_ids' => [$first->id],
+            'contacts' => [['type' => 'mobile', 'value' => '+258 841234567']],
+        ])->assertSessionHas('success');
+        $customer = Customer::firstOrFail();
+        $this->assertFalse($customer->wholesale_discount_all_products);
+        $this->assertSame([$first->id], $customer->discountProducts()->pluck('products.id')->all());
+        $this->get('/sales/wholesale')->assertOk()->assertSee('data-discount-products="'.$first->id.'"', false);
+
+        $this->post('/sales/wholesale', ['customer_id' => $customer->id,
+            'items' => [['product_id' => $first->id, 'quantity' => 2], ['product_id' => $second->id, 'quantity' => 3]],
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João Silva',
+        ])->assertSessionHas('success');
+        $order = SaleOrder::firstOrFail();
+        $this->assertSame('20.00', $order->items()->where('product_id', $first->id)->firstOrFail()->unit_discount);
+        $this->assertSame('0.00', $order->items()->where('product_id', $second->id)->firstOrFail()->unit_discount);
+        $this->assertSame(540.0, (float) $order->items->sum(fn ($item) => $item->quantity * $item->unit_price));
+    }
+
     private function owner(): User
     {
         $user = User::create(['name' => 'Administrador', 'username' => 'admin', 'password' => 'password12345', 'is_active' => true]);

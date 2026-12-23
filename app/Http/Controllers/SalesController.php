@@ -39,7 +39,7 @@ class SalesController extends Controller
             && ($assignedPoint === null || in_array($assignedPoint->kind, ['physical', 'warehouse'], true));
         $products = Product::orderBy('brand')->orderBy('weight_kg')->get();
         $sellableProducts = $products->filter(fn (Product $product) => $product->isReadyForSale())->values();
-        $customers = Customer::where('is_active', true)->orderBy('name')->get(['id', 'name', 'nuit', 'wholesale_discount']);
+        $customers = Customer::with('discountProducts')->where('is_active', true)->orderBy('name')->get(['id', 'name', 'nuit', 'wholesale_discount', 'wholesale_discount_all_products']);
         $stands = Location::where('is_sales_point', true)->whereIn('kind', ['physical', 'warehouse'])->where('is_active', true)->orderBy('kind')->orderBy('name')->get();
         if ($assignedPoint) $stands = $stands->where('id', $assignedPoint->id)->values();
         $warehouses = Location::where('is_sales_point', true)->where('kind', 'warehouse')->where('is_active', true)->orderBy('name')->get();
@@ -375,6 +375,8 @@ class SalesController extends Controller
                 ? Customer::whereKey($data['customer_id'])->where('is_active', true)->lockForUpdate()->firstOrFail()
                 : null;
             $discountCents = (int) round((float) ($customer?->wholesale_discount ?? 0) * 100);
+            $eligibleProductIds = $customer && ! $customer->wholesale_discount_all_products
+                ? $customer->discountProducts()->pluck('products.id')->map(fn ($id) => (int) $id)->all() : null;
             $order = SaleOrder::create([
                 'channel' => 'wholesale', 'customer_id' => $data['customer_id'] ?? null,
                 'location_id' => $originLocationId,
@@ -390,7 +392,8 @@ class SalesController extends Controller
                     throw ValidationException::withMessages(["items.{$index}.product_id" => "Defina o custo do fornecedor e os preços de revendedor e por unidade de {$product->label} antes da venda."]);
                 }
                 $resellerPriceCents = (int) round((float) $product->reseller_price * 100);
-                if ($discountCents > $resellerPriceCents) {
+                $itemDiscountCents = $eligibleProductIds === null || in_array($product->id, $eligibleProductIds, true) ? $discountCents : 0;
+                if ($itemDiscountCents > $resellerPriceCents) {
                     throw ValidationException::withMessages(["items.{$index}.product_id" => "O desconto de {$customer->name} excede o preço de revendedor de {$product->label}."]);
                 }
                 $available = $balances->centralQuantity($product);
@@ -405,8 +408,8 @@ class SalesController extends Controller
                     'empty_product_id' => $emptyProduct?->id,
                     'channel' => 'wholesale', 'location_id' => $order->location_id,
                     'vehicle_location_id' => $assignedVehicle?->id,
-                    'quantity' => (int) $item['quantity'], 'unit_price' => ($resellerPriceCents - $discountCents) / 100,
-                    'unit_discount' => $discountCents / 100,
+                    'quantity' => (int) $item['quantity'], 'unit_price' => ($resellerPriceCents - $itemDiscountCents) / 100,
+                    'unit_discount' => $itemDiscountCents / 100,
                     'unit_cost' => $product->purchase_price, 'truck_plate' => $data['truck_plate'],
                     'driver_name' => $data['driver_name'], 'created_by_user_id' => $request->user()->id,
                     'note' => $data['note'] ?? null, 'sold_at' => $order->sold_at,

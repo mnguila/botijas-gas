@@ -78,8 +78,8 @@ class SupplierOrderController extends Controller
 
     public function print(SupplierOrder $order)
     {
-        abort_if($order->status === 'cancelled', 409, 'Não é possível imprimir uma encomenda cancelada.');
-        $order->load(['createdBy', 'items.product']);
+        abort_unless($order->status === 'received', 409, 'A nota de encomenda só pode ser impressa após a receção completa.');
+        $order->load(['createdBy', 'items.product', 'items.receipts']);
 
         return response()->view('supplier-orders.print', compact('order'))
             ->header('Cache-Control', 'private, no-store');
@@ -87,7 +87,13 @@ class SupplierOrderController extends Controller
 
     public function receive(Request $request, SupplierOrder $order, SupplierOrderItem $item, InventoryBalances $balances)
     {
-        $data = $request->validate(['quantity' => ['required', 'integer', 'min:1', 'max:1000000000']]);
+        if (is_string($request->input('supplier_guide_reference'))) {
+            $request->merge(['supplier_guide_reference' => trim($request->input('supplier_guide_reference'))]);
+        }
+        $data = $request->validate([
+            'quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
+            'supplier_guide_reference' => ['required', 'string', 'max:100'],
+        ]);
         DB::transaction(function () use ($request, $order, $item, $data, $balances) {
             $order = SupplierOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
             if (! in_array($order->status, ['draft', 'sent', 'partial'], true)) {
@@ -111,11 +117,16 @@ class SupplierOrderController extends Controller
             if ($product->quantity > 1000000000 - $quantity || $product->empty_quantity < $quantity) {
                 throw ValidationException::withMessages(['quantity' => 'Não é possível atualizar os saldos deste produto.']);
             }
+            $fullBefore = (int) $product->quantity;
+            $emptyBefore = (int) $product->empty_quantity;
             $product->increment('quantity', $quantity);
             $product->decrement('empty_quantity', $quantity);
             $item->increment('received_quantity', $quantity);
             $item->receipts()->create([
-                'quantity' => $quantity, 'created_by_user_id' => $request->user()->id, 'received_at' => now(),
+                'quantity' => $quantity, 'supplier_guide_reference' => $data['supplier_guide_reference'],
+                'created_by_user_id' => $request->user()->id, 'received_at' => now(),
+                'full_before' => $fullBefore, 'full_after' => $fullBefore + $quantity,
+                'empty_before' => $emptyBefore, 'empty_after' => $emptyBefore - $quantity,
             ]);
             $hasPending = $order->items()->whereColumn('received_quantity', '<', 'quantity')->exists();
             $order->update(['status' => $hasPending ? 'partial' : 'received', 'received_at' => $hasPending ? null : now()]);

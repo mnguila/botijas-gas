@@ -36,6 +36,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/products/stock-report.pdf', [CatalogController::class, 'stockReport'])->middleware('permission:documents.print')->name('products.stock.report');
         Route::post('/products', [CatalogController::class, 'storeProduct'])->name('products.store');
         Route::get('/products/{product}/edit', [CatalogController::class, 'editProduct'])->name('products.edit');
+        Route::get('/products/{product}/history', [CatalogController::class, 'productHistory'])->name('products.history');
+        Route::get('/products/{product}/history/print', [CatalogController::class, 'productHistory'])->middleware('permission:documents.print')->name('products.history.print');
         Route::patch('/products/{product}', [CatalogController::class, 'updateProduct'])->name('products.update');
         Route::post('/products/{product}/stock', [CatalogController::class, 'addProductStock'])->name('products.stock.add');
         Route::post('/products/{product}/stock/corrections', [CatalogController::class, 'correctProductStock'])->name('products.stock.correct');

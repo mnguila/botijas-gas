@@ -4,7 +4,7 @@
 <a class="small-link" href="{{ route('supplier-orders.index') }}">← Encomendas ao fornecedor</a>
 <div class="supplier-order-heading"><div><span class="section-eyebrow">Reposição de botijas</span><h2 class="page-title">Encomenda #{{ $order->id }}</h2><p class="page-subtitle">Criada em {{ $order->created_at->format('d/m/Y H:i') }}</p></div>
     <span class="supplier-status supplier-status-{{ $order->status }}">{{ ['draft' => 'Por receber', 'sent' => 'Por receber', 'partial' => 'Receção parcial', 'received' => 'Recebida', 'cancelled' => 'Cancelada'][$order->status] ?? $order->status }}</span></div>
-@if($order->status !== 'cancelled' && auth()->user()->hasPermission('documents.print'))
+@if($order->status === 'received' && auth()->user()->hasPermission('documents.print'))
     <a class="supplier-print-link" href="{{ route('supplier-orders.print', $order) }}" target="_blank" rel="noopener">Imprimir nota de encomenda</a>
 @endif
 
@@ -21,14 +21,12 @@
         <tbody>@foreach($order->items as $item)
             <tr><td><strong>{{ $item->product?->label ?? 'Produto removido' }}</strong></td><td class="num">{{ number_format($item->quantity, 0, ',', '.') }}</td><td class="num">{{ number_format($item->received_quantity, 0, ',', '.') }}</td><td class="num">{{ number_format($item->quantity - $item->received_quantity, 0, ',', '.') }}</td>
                 @if(in_array($order->status, ['draft', 'sent', 'partial']) && $canWarehouse)<td>@if($item->quantity > $item->received_quantity)
-                    <form class="supplier-receive-form" method="post" action="{{ route('supplier-orders.receive', [$order, $item]) }}">@csrf
-                        <input type="number" name="quantity" min="1" max="{{ $item->quantity - $item->received_quantity }}" value="{{ $item->quantity - $item->received_quantity }}" aria-label="Quantidade recebida de {{ $item->product?->label }}" required>
-                        <button type="submit" class="smallbtn">Receber</button>
-                    </form>@else<span class="muted">Concluído</span>@endif</td>@endif</tr>
+                    <button type="button" class="smallbtn" data-supplier-receive-open data-item-id="{{ $item->id }}" data-product="{{ $item->product?->label ?? 'Produto removido' }}" data-max="{{ $item->quantity - $item->received_quantity }}" data-url="{{ route('supplier-orders.receive', [$order, $item]) }}">Receber</button>
+                    @else<span class="muted">Concluído</span>@endif</td>@endif</tr>
         @endforeach</tbody>
     </table></div>
     @if($canCancel)
-        <div class="supplier-actions"><button type="button" class="secondary" data-supplier-cancel-open>Cancelar encomenda</button></div>
+        <div class="supplier-order-footer-actions"><button type="button" class="danger" data-supplier-cancel-open>Cancelar encomenda</button></div>
     @endif
 </section>
 
@@ -46,13 +44,25 @@
     @if($order->note)<p><strong>Observação:</strong> {{ $order->note }}</p>@endif
     @if($order->items->flatMap->receipts->isNotEmpty())
         <h3>Receções registadas</h3>
-        <div class="tablewrap"><table><thead><tr><th>Data</th><th>Produto</th><th class="num">Quantidade</th><th>Utilizador</th></tr></thead><tbody>
+        <div class="tablewrap"><table><thead><tr><th>Data</th><th>Produto</th><th class="num">Quantidade</th><th>Guia do fornecedor</th><th>Utilizador</th></tr></thead><tbody>
             @foreach($order->items->flatMap(fn ($item) => $item->receipts->map(fn ($receipt) => ['item' => $item, 'receipt' => $receipt]))->sortByDesc(fn ($row) => $row['receipt']->received_at) as $row)
-                <tr><td>{{ $row['receipt']->received_at->format('d/m/Y H:i') }}</td><td>{{ $row['item']->product?->label ?? 'Produto removido' }}</td><td class="num">{{ number_format($row['receipt']->quantity, 0, ',', '.') }}</td><td>{{ $row['receipt']->createdBy?->name ?? 'Utilizador removido' }}</td></tr>
+                <tr><td>{{ $row['receipt']->received_at->format('d/m/Y H:i') }}</td><td>{{ $row['item']->product?->label ?? 'Produto removido' }}</td><td class="num">{{ number_format($row['receipt']->quantity, 0, ',', '.') }}</td><td>{{ $row['receipt']->supplier_guide_reference ?? 'Não registada anteriormente' }}</td><td>{{ $row['receipt']->createdBy?->name ?? 'Utilizador removido' }}</td></tr>
             @endforeach
         </tbody></table></div>
     @endif
 </section>
+@if($canWarehouse && in_array($order->status, ['draft', 'sent', 'partial']))
+<dialog class="damage-dialog supplier-receive-dialog" id="supplier-receive-dialog" aria-labelledby="supplier-receive-title">
+    <form method="post" id="supplier-receive-form">@csrf
+        <input type="hidden" name="_receive_item_id">
+        <h2 id="supplier-receive-title">Registar receção</h2>
+        <p class="muted" data-supplier-receive-product></p>
+        <label>Quantidade recebida<input type="number" name="quantity" min="1" max="1000000000" required></label>
+        <label>N.º da guia de entrega do fornecedor<input type="text" name="supplier_guide_reference" maxlength="100" placeholder="Ex.: GD-2026-001" required></label>
+        <div class="damage-dialog-actions"><button type="button" class="damage-dialog-dismiss" data-supplier-receive-close>Voltar</button><button type="submit">Confirmar receção</button></div>
+    </form>
+</dialog>
+@endif
 @if($canCancel)
 <dialog class="damage-dialog supplier-cancel-dialog" id="supplier-cancel-dialog" aria-labelledby="supplier-cancel-title">
     <form method="post" action="{{ route('supplier-orders.cancel', $order) }}">@csrf
@@ -66,6 +76,33 @@
 @endsection
 @push('scripts')
 <script>
+(() => {
+    const dialog = document.getElementById('supplier-receive-dialog');
+    if (!dialog) return;
+    const form = document.getElementById('supplier-receive-form');
+    const open = button => {
+        form.action = button.dataset.url;
+        form.elements['_receive_item_id'].value = button.dataset.itemId;
+        form.elements.quantity.value = button.dataset.max;
+        form.elements.quantity.max = button.dataset.max;
+        form.elements.supplier_guide_reference.value = '';
+        dialog.querySelector('[data-supplier-receive-product]').textContent = button.dataset.product;
+        dialog.showModal();
+        form.elements.supplier_guide_reference.focus();
+    };
+    document.querySelectorAll('[data-supplier-receive-open]').forEach(button => button.addEventListener('click', () => open(button)));
+    dialog.querySelector('[data-supplier-receive-close]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    const previousItem = @json(old('_receive_item_id'));
+    if (previousItem) {
+        const button = [...document.querySelectorAll('[data-supplier-receive-open]')].find(item => item.dataset.itemId === String(previousItem));
+        if (button) {
+            open(button);
+            form.elements.quantity.value = @json(old('quantity'));
+            form.elements.supplier_guide_reference.value = @json(old('supplier_guide_reference', ''));
+        }
+    }
+})();
 (() => {
     const dialog = document.getElementById('supplier-cancel-dialog');
     if (!dialog) return;

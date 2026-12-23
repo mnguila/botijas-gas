@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\ProductSale;
 use App\Models\ProductStandStock;
 use App\Models\ProductStockEntry;
+use App\Models\SupplierOrder;
 use App\Models\User;
 use App\Services\InventoryBalances;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -15,6 +16,26 @@ use Tests\TestCase;
 class GasStateInventoryTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_registered_products_show_cylinders_outside_warehouse_and_company_total(): void
+    {
+        $this->signIn();
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9,
+            'quantity' => 12, 'empty_quantity' => 5, 'damaged_quantity' => 2, 'purchase_price' => 100]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        ProductStandStock::create(['product_id' => $product->id, 'location_id' => $stand->id,
+            'quantity' => 4, 'empty_quantity' => 1]);
+        $order = SupplierOrder::create(['status' => 'sent', 'created_by_user_id' => auth()->id()]);
+        $order->items()->create(['product_id' => $product->id, 'quantity' => 2, 'received_quantity' => 0]);
+
+        $response = $this->get('/products')->assertOk()
+            ->assertViewHas('outsideBalances', fn ($balances) => $balances[$product->id] === ['full' => 4, 'empty' => 3])
+            ->assertSee('Fora do armazém')->assertSee('Total da empresa');
+        preg_match('/<tr data-product-row[^>]*>(.*?)<\/tr>/s', $response->getContent(), $row);
+        $this->assertMatchesRegularExpression('/<strong>6<\/strong>\s*<small class="sale-date">2 avariadas à parte<\/small>/', $row[1]);
+        $this->assertStringContainsString('4 com gás · 3 vazias', $row[1]);
+        $this->assertStringContainsString('<strong>17</strong>', $row[1]);
+    }
 
     private function signIn(): void
     {
