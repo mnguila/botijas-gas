@@ -14,7 +14,7 @@
         @if($filters)<a class="small-link" href="{{ route('products.history', $product) }}">Limpar filtro</a>@endif
     </form>
     <div class="product-history-panel-heading"><div><span class="section-eyebrow">Histórico</span><h2>Movimentos do produto</h2></div><span class="product-history-count">{{ number_format($history->total(), 0, ',', '.') }} movimentos</span></div>
-    <p class="product-history-help">As quantidades mostram o que ocorreu em cada operação, incluindo as canceladas. Os saldos anterior e posterior aparecem apenas quando foram guardados no registo; “—” significa que não existe um saldo histórico fiável.</p>
+    <p class="product-history-help">Nas vendas e trocas, os saldos de cheias e vazias representam o total da empresa para este produto. As alocações e devoluções entre banca e armazém mudam o local das botijas, sem alterar esse total. “—” indica que o saldo anterior ou posterior não pode ser confirmado nos registos antigos.</p>
     <div class="tablewrap product-history-tablewrap"><table class="product-history-table">
         <thead><tr><th>Data</th><th>Movimento</th><th class="num">Botijas</th><th class="num">Saldo anterior</th><th class="num">Saldo depois</th><th>Local</th><th>Registado por</th><th>Estado</th></tr></thead>
         <tbody>@forelse($history as $event)
@@ -22,8 +22,8 @@
                 <td><time datetime="{{ $event['date']->toIso8601String() }}">{{ $event['date']->format('d/m/Y H:i') }}</time></td>
                 <td class="product-history-operation"><strong>{{ $event['type'] }}</strong><small>{{ $event['description'] }}</small></td>
                 <td class="num product-history-quantity">{{ $event['quantity'] < 0 ? '−' : '' }}{{ number_format(abs($event['quantity']), 0, ',', '.') }}</td>
-                <td class="num">@if($event['balanceBefore'] !== null)@if($event['emptyBefore'] !== null)<span class="product-history-balance-line">Cheias: {{ number_format($event['balanceBefore'], 0, ',', '.') }}</span><span class="product-history-balance-line">Vazias: {{ number_format($event['emptyBefore'], 0, ',', '.') }}</span>@else{{ number_format($event['balanceBefore'], 0, ',', '.') }}@endif @else—@endif</td>
-                <td class="num">@if($event['balanceAfter'] !== null)@if($event['emptyAfter'] !== null)<span class="product-history-balance-line">Cheias: {{ number_format($event['balanceAfter'], 0, ',', '.') }}</span><span class="product-history-balance-line">Vazias: {{ number_format($event['emptyAfter'], 0, ',', '.') }}</span>@else{{ number_format($event['balanceAfter'], 0, ',', '.') }}@endif @else—@endif</td>
+                <td class="num">@if($event['balanceBefore'] !== null || $event['emptyBefore'] !== null)@if($event['balanceBefore'] !== null)<span class="product-history-balance-line">Cheias: {{ number_format($event['balanceBefore'], 0, ',', '.') }}</span>@endif @if($event['emptyBefore'] !== null)<span class="product-history-balance-line">Vazias: {{ number_format($event['emptyBefore'], 0, ',', '.') }}</span>@endif @else—@endif</td>
+                <td class="num">@if($event['balanceAfter'] !== null || $event['emptyAfter'] !== null)@if($event['balanceAfter'] !== null)<span class="product-history-balance-line">Cheias: {{ number_format($event['balanceAfter'], 0, ',', '.') }}</span>@endif @if($event['emptyAfter'] !== null)<span class="product-history-balance-line">Vazias: {{ number_format($event['emptyAfter'], 0, ',', '.') }}</span>@endif @else—@endif</td>
                 <td>{{ $event['place'] }}</td><td>{{ $event['user'] }}</td><td><span class="product-history-status">{{ $event['status'] }}</span></td>
             </tr>
         @empty<tr><td colspan="8" class="product-history-empty">Ainda não há movimentos registados para este produto.</td></tr>@endforelse</tbody>

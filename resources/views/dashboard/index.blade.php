@@ -18,6 +18,13 @@
     @endif
 </div>
 
+@if($pendingClosures->isNotEmpty())
+<section class="dashboard-pending-closures" aria-labelledby="dashboard-pending-closures-title" role="status">
+    <div><span class="dashboard-kicker">Atenção ao fecho</span><h3 id="dashboard-pending-closures-title">{{ $pendingClosures->count() }} {{ $pendingClosures->count() === 1 ? 'fecho diário pendente' : 'fechos diários pendentes' }}</h3><p>Estas bancas receberam botijas em dias anteriores e ainda não têm o fecho confirmado.</p></div>
+    <ul>@foreach($pendingClosures as $pending)<li><span><strong>{{ $pending->location?->name ?? 'Banca removida' }}</strong> · {{ \Carbon\Carbon::parse($pending->business_date)->format('d/m/Y') }}</span><a href="{{ route('daily-closings.index', ['date' => $pending->business_date, 'location_id' => $pending->location_id]) }}">Abrir fecho →</a></li>@endforeach</ul>
+</section>
+@endif
+
 @if($canViewDailyExpenses || $canViewMonthlyExpenses)
 <section class="dashboard-panel" aria-labelledby="dashboard-expenses-title">
     <div class="dashboard-panel-heading"><div><span class="dashboard-kicker">Custos da atividade</span><h3 id="dashboard-expenses-title">Despesas Operacionais</h3></div>@if($canOpenExpenses)<a class="small-link" href="{{ route('expenses.index') }}">Ver despesas</a>@endif</div>

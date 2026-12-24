@@ -126,12 +126,19 @@ class GasStateInventoryTest extends TestCase
             'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João'])->assertSessionHas('success');
         $wholesale = ProductSale::where('channel', 'wholesale')->firstOrFail();
         $this->assertSame($product->id, $wholesale->empty_product_id);
+        $this->assertSame([12, 10, 2, 4], [$wholesale->full_before, $wholesale->full_after,
+            $wholesale->empty_before, $wholesale->empty_after]);
         $this->assertSame(4, app(InventoryBalances::class)->centralEmptyQuantity($product->fresh()));
 
         $this->post('/sales/unit', ['product_id' => $product->id, 'quantity' => 3,
             'location_id' => $stand->id])->assertSessionHas('success');
         $unit = ProductSale::where('channel', 'unit')->firstOrFail();
         $this->assertSame($product->id, $unit->empty_product_id);
+        $this->assertSame([10, 7, 4, 7], [$unit->full_before, $unit->full_after,
+            $unit->empty_before, $unit->empty_after]);
+        $this->get('/products/'.$product->id.'/history')->assertOk()
+            ->assertSee('Cheias: 12')->assertSee('Cheias: 10')
+            ->assertSee('Vazias: 2')->assertSee('Vazias: 4');
         $this->assertSame(7, $product->fresh()->empty_quantity);
         $this->assertDatabaseHas('product_stand_stocks', ['product_id' => $product->id,
             'location_id' => $stand->id, 'quantity' => 2, 'empty_quantity' => 3]);

@@ -70,7 +70,11 @@ class CatalogController extends Controller
             $add($entry->created_at, $isCorrection ? 'Correção de estoque' : 'Entrada de estoque',
                 $isCorrection ? -(int) $entry->quantity_removed : (int) $entry->quantity_added,
                 'Armazém central', ($entry->note ?: ($entry->source === 'opening' ? 'Saldo inicial registado no sistema' : 'Entrada')).' · '.$kind,
-                $entry->createdBy?->name ?? '—', 'Registado', (int) $entry->quantity_before, (int) $entry->quantity_after);
+                $entry->createdBy?->name ?? '—', 'Registado',
+                $entry->stock_kind === 'empty' ? null : (int) $entry->quantity_before,
+                $entry->stock_kind === 'empty' ? null : (int) $entry->quantity_after,
+                $entry->stock_kind === 'empty' ? (int) $entry->quantity_before : null,
+                $entry->stock_kind === 'empty' ? (int) $entry->quantity_after : null);
         }
         foreach (ProductAllocation::with(['location', 'createdBy'])->where('product_id', $product->id)->get() as $allocation) {
             $add($allocation->created_at, 'Alocação à banca', (int) $allocation->quantity,
@@ -81,7 +85,19 @@ class CatalogController extends Controller
             $add($sale->sold_at ?? $sale->created_at, $sale->channel === 'wholesale' ? 'Venda a grosso' : 'Venda por unidade',
                 (int) $sale->quantity, $sale->location?->name ?? 'Armazém central',
                 'Venda #'.($sale->sale_order_id ?? $sale->id).($sale->truck_plate ? ' · '.$sale->truck_plate : ''),
-                $sale->createdBy?->name ?? '—', $sale->cancelled_at || $sale->order?->cancelled_at ? 'Cancelada' : 'Registada');
+                $sale->createdBy?->name ?? '—', $sale->cancelled_at || $sale->order?->cancelled_at ? 'Cancelada' : 'Registada',
+                $sale->full_before, $sale->full_after, $sale->empty_before, $sale->empty_after);
+        }
+        foreach (ProductSale::with(['product', 'order.dailyClosure', 'location', 'createdBy'])
+            ->where('empty_product_id', $product->id)->where('product_id', '!=', $product->id)->get() as $sale) {
+            $closure = $sale->order?->dailyClosure;
+            $add($sale->created_at, 'Entrada de vazias por troca na venda', (int) $sale->quantity,
+                $closure ? 'Armazém central' : ($sale->location?->name ?? 'Armazém central'),
+                'Venda #'.($sale->sale_order_id ?? $sale->id).' · cliente entregou '.$product->label
+                    .' e levou '.($sale->product?->label ?? 'Produto removido'),
+                $sale->createdBy?->name ?? '—', $sale->cancelled_at || $sale->order?->cancelled_at ? 'Cancelada' : 'Registada',
+                $sale->received_full_before, $sale->received_full_after,
+                $sale->received_empty_before, $sale->received_empty_after);
         }
         foreach (DailyStandClosureItem::with(['closure.location', 'closure.createdBy'])->where('product_id', $product->id)->get() as $item) {
             $closure = $item->closure;

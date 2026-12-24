@@ -71,6 +71,12 @@
             </div>
             @if($existing)
                 <p class="muted">O fecho desta banca já foi registado. Consulte os valores no histórico abaixo.</p>
+            @elseif($pendingEarlierClosure)
+                <div class="stock-dialog-errors" role="alert">
+                    <strong>Existe um fecho anterior por concluir.</strong>
+                    <p>Feche primeiro {{ $stand->name }} no dia {{ \Carbon\Carbon::parse($pendingEarlierClosure->business_date)->format('d/m/Y') }} para depois registar o fecho deste dia.</p>
+                    <a class="small-link" href="{{ route('daily-closings.index', ['date' => $pendingEarlierClosure->business_date, 'location_id' => $stand->id]) }}">Abrir o fecho pendente →</a>
+                </div>
             @else
                 <form method="post" action="{{ route('daily-closings.store') }}" data-daily-closure-form data-stand-name="{{ $stand->name }}" data-business-date="{{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}" data-digital-total-cents="{{ $digitalSales->sum('total_cents') }}">@csrf
                     <input type="hidden" name="business_date" value="{{ $date }}">
@@ -93,6 +99,33 @@
                                         <label>Vendidas sem troca<input aria-label="Vendas sem troca de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][no_exchange_quantity]" data-closure-noexchange min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.no_exchange_quantity", 0) : 0 }}" required></label>
                                     @endif
                                 </div>
+                                @if($product && $exchangeProducts->contains(fn ($candidate) => $candidate->id !== $productId && (float) $candidate->weight_kg === (float) $product->weight_kg))
+                                    <div class="daily-closure-cross">
+                                        <strong>Troca por outro modelo</strong>
+                                        <p class="muted">O cliente levou {{ $product->label }} e entregou uma vazia de outro modelo com {{ $product->weight_kg }} kg.</p>
+                                        <div data-closure-cross-list>
+                                            @if($isOldForm)
+                                                @foreach(old('exchanges', []) as $exchangeIndex => $exchange)
+                                                    @if((int) ($exchange['sold_product_id'] ?? 0) === $productId)
+                                                        <div class="daily-closure-cross-row" data-closure-cross-row>
+                                                            <input type="hidden" name="exchanges[{{ $exchangeIndex }}][sold_product_id]" value="{{ $productId }}">
+                                                            <label>Vazia recebida<select name="exchanges[{{ $exchangeIndex }}][returned_product_id]" required><option value="">Selecione o modelo</option>@foreach($exchangeProducts as $candidate)@if($candidate->id !== $productId && (float) $candidate->weight_kg === (float) $product->weight_kg)<option value="{{ $candidate->id }}" @selected((int) ($exchange['returned_product_id'] ?? 0) === $candidate->id)>{{ $candidate->label }}</option>@endif @endforeach</select></label>
+                                                            <label>Quantidade<input type="number" name="exchanges[{{ $exchangeIndex }}][quantity]" data-closure-cross-qty min="1" max="{{ $balance }}" value="{{ $exchange['quantity'] ?? 1 }}" required></label>
+                                                            <button type="button" class="smallbtn danger" data-closure-cross-remove aria-label="Remover troca">Remover</button>
+                                                        </div>
+                                                    @endif
+                                                @endforeach
+                                            @endif
+                                        </div>
+                                        <button type="button" class="small-link" data-closure-cross-add>Adicionar troca de modelo</button>
+                                        <template data-closure-cross-template><div class="daily-closure-cross-row" data-closure-cross-row>
+                                            <input type="hidden" name="exchanges[__INDEX__][sold_product_id]" value="{{ $productId }}">
+                                            <label>Vazia recebida<select name="exchanges[__INDEX__][returned_product_id]" required><option value="">Selecione o modelo</option>@foreach($exchangeProducts as $candidate)@if($candidate->id !== $productId && (float) $candidate->weight_kg === (float) $product->weight_kg)<option value="{{ $candidate->id }}">{{ $candidate->label }}</option>@endif @endforeach</select></label>
+                                            <label>Quantidade<input type="number" name="exchanges[__INDEX__][quantity]" data-closure-cross-qty min="1" max="{{ $balance }}" value="1" required></label>
+                                            <button type="button" class="smallbtn danger" data-closure-cross-remove aria-label="Remover troca">Remover</button>
+                                        </div></template>
+                                    </div>
+                                @endif
                                 @if($emptyBalance > 0)
                                     <label class="daily-closure-old-empties">Vazias que já estavam na banca e regressaram<input aria-label="Vazias já na banca a devolver de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][empty_stock_return]" data-closure-empty-stock-return min="0" max="{{ $emptyBalance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.empty_stock_return", $emptyBalance) : $emptyBalance }}" required></label>
                                 @else
@@ -104,7 +137,7 @@
                     </div>
                     <div class="daily-closure-sale-values" aria-label="Valores das vendas neste fecho">
                         <article><span>Já registado na banca</span><strong>{{ number_format($digitalSales->sum('total_cents') / 100, 2, ',', '.') }} MT</strong><small>Vendas confirmadas neste fecho</small></article>
-                        <article><span>Venda de gás · papel</span><strong data-closure-exchange-value>0,00 MT</strong><small>Botijas vazias recebidas</small></article>
+                        <article><span>Venda de gás · papel</span><strong data-closure-exchange-value>0,00 MT</strong><small>Vazias do mesmo modelo ou trocadas</small></article>
                         <article><span>Venda de botija com gás · papel</span><strong data-closure-noexchange-value>0,00 MT</strong><small>Sem entrega de botija vazia</small></article>
                         <article><span>Total vendido</span><strong data-closure-total-value>0,00 MT</strong><small>Digital e papel, sem duplicar</small></article>
                     </div>
@@ -132,6 +165,7 @@
             <div><dt>Dia</dt><dd data-closure-confirm-date></dd></div>
             <div><dt>Cheias devolvidas</dt><dd data-closure-confirm-full></dd></div>
             <div><dt>Vazias recebidas</dt><dd data-closure-confirm-empty></dd></div>
+            <div><dt>Trocas entre modelos</dt><dd data-closure-confirm-cross></dd></div>
             <div><dt>Vendidas sem troca</dt><dd data-closure-confirm-noexchange></dd></div>
             <div class="sale-confirm-total-row"><dt>Total das vendas</dt><dd data-closure-confirm-total></dd></div>
         </dl>
@@ -155,7 +189,7 @@
         <tbody>@forelse($history as $closure)<tr>
             <td>{{ $closure->business_date->format('d/m/Y') }}@if($closure->cancelled_at)<small class="sale-date">Cancelado</small>@endif</td>
             <td>{{ $closure->location?->name ?? '—' }}</td>
-            <td><div class="sale-lines">@foreach($closure->items as $item)<div>{{ $item->product?->label ?? 'Produto removido' }}</div>@endforeach</div></td>
+            <td><div class="sale-lines">@foreach($closure->items as $item)<div>{{ $item->product?->label ?? 'Produto removido' }}</div>@endforeach @foreach($closure->exchanges as $exchange)<div>Troca: {{ $exchange->soldProduct?->label ?? 'Produto removido' }} → {{ $exchange->returnedProduct?->label ?? 'Produto removido' }} vazia ({{ $exchange->quantity }})</div>@endforeach</div></td>
             <td class="num">{{ number_format($closure->items->sum('sent_quantity'), 0, ',', '.') }}</td>
             <td class="num">{{ number_format($closure->items->sum('full_return_quantity'), 0, ',', '.') }}</td>
             <td class="num">{{ number_format($closure->items->sum('empty_stock_return_quantity'), 0, ',', '.') }}</td>
@@ -163,7 +197,7 @@
             <td class="num">{{ number_format($closure->items->sum('sold_quantity'), 0, ',', '.') }}</td>
             <td class="num">{{ number_format($closure->items->sum('no_exchange_quantity') + $closure->items->sum('digital_no_exchange_quantity'), 0, ',', '.') }}</td>
             <td class="num">@foreach($closure->items as $item)@php($debt = $item->debt_after_quantity ?? max(0, $item->sent_quantity - $item->full_return_quantity - $item->sold_quantity))@if($debt > 0)<div>{{ $item->product?->label ?? 'Produto #'.$item->product_id }}: {{ $debt }}</div>@endif @endforeach @if($closure->difference_reason)<details><summary>Motivo</summary><p>{{ $closure->difference_reason }}</p></details>@endif</td>
-            <td class="num">{{ number_format($closure->items->sum(fn ($item) => (float) $item->digital_sales_total + $item->empty_return_quantity * (float) $item->unit_price + $item->no_exchange_quantity * (float) $item->no_exchange_unit_price), 2, ',', '.') }} MT</td>
+            <td class="num">{{ number_format($closure->items->sum(fn ($item) => (float) $item->digital_sales_total + $item->empty_return_quantity * (float) $item->unit_price + $item->no_exchange_quantity * (float) $item->no_exchange_unit_price + $closure->exchanges->where('sold_product_id', $item->product_id)->sum('quantity') * (float) $item->unit_price), 2, ',', '.') }} MT</td>
             <td>{{ $closure->createdBy?->name ?? '—' }}</td>
             <td>
                 @if(!$closure->cancelled_at)<form method="post" action="{{ route('daily-closings.cancel', $closure) }}">@csrf
@@ -220,6 +254,9 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
     const message = form.querySelector('[data-closure-balance-message]');
     const submit = form.querySelector('button[type="submit"]');
     const clamp = (value, maximum) => Math.max(0, Math.min(maximum, Math.trunc(Number(value) || 0)));
+    let exchangeIndex = 1000;
+    const crossInputs = row => [...row.querySelectorAll('[data-closure-cross-qty]')];
+    const crossQuantity = row => crossInputs(row).reduce((total, input) => total + (Number(input.value) || 0), 0);
     const money = cents => `${new Intl.NumberFormat('pt-MZ', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(cents / 100)} MT`;
     const update = () => {
         let withExchange = 0;
@@ -234,17 +271,24 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
             const emptyStockInput = row.querySelector('[data-closure-empty-stock-return]');
             const empty = clamp(emptyInput.value, balance);
             emptyInput.value = String(empty);
-            const noExchange = noExchangeInput ? clamp(noExchangeInput.value, balance - empty) : 0;
+            let remaining = balance - empty;
+            const noExchange = noExchangeInput ? clamp(noExchangeInput.value, remaining) : 0;
             if (noExchangeInput) noExchangeInput.value = String(noExchange);
-            const full = clamp(fullInput.value, balance - empty - noExchange);
+            remaining -= noExchange;
+            crossInputs(row).forEach(input => {
+                input.max = String(remaining);
+                input.value = String(clamp(input.value, remaining));
+                remaining -= Number(input.value);
+            });
+            const full = clamp(fullInput.value, remaining);
             fullInput.value = String(full);
-            fullInput.max = String(balance - empty - noExchange);
+            fullInput.max = String(remaining);
             const emptyStockReturn = clamp(emptyStockInput.value, Number(row.dataset.emptyBalance));
             emptyStockInput.value = String(emptyStockReturn);
-            const difference = Number(row.dataset.balance) - full - empty - noExchange;
+            const difference = Number(row.dataset.balance) - full - empty - noExchange - crossQuantity(row);
             missing += Math.max(0, difference);
             emptyMissing += Math.max(0, Number(row.dataset.emptyBalance) - emptyStockReturn);
-            withExchange += empty * Math.round(Number(row.dataset.exchangePrice) * 100);
+            withExchange += (empty + crossQuantity(row)) * Math.round(Number(row.dataset.exchangePrice) * 100);
             withoutExchange += noExchange * Math.round(Number(row.dataset.noexchangePrice) * 100);
         });
         form.querySelector('[data-closure-exchange-value]').textContent = money(withExchange);
@@ -265,10 +309,24 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
     rows.forEach(row => {
         row.dataset.previousEmpty = row.querySelector('[data-closure-empty]').value || '0';
         row.dataset.previousNoexchange = row.querySelector('[data-closure-noexchange]')?.value || '0';
+        row.dataset.previousCross = String(crossQuantity(row));
     });
+    form.querySelectorAll('[data-closure-cross-add]').forEach(button => button.addEventListener('click', () => {
+        const row = button.closest('[data-closure-line]');
+        const balance = Number(row.dataset.balance);
+        const used = Number(row.querySelector('[data-closure-full]').value) + Number(row.querySelector('[data-closure-empty]').value)
+            + Number(row.querySelector('[data-closure-noexchange]')?.value || 0) + crossQuantity(row);
+        if (used >= balance && Number(row.querySelector('[data-closure-full]').value) === 0) return;
+        const template = row.querySelector('[data-closure-cross-template]');
+        row.querySelector('[data-closure-cross-list]').insertAdjacentHTML('beforeend', template.innerHTML.replaceAll('__INDEX__', String(exchangeIndex++)));
+        row.querySelector('[data-closure-full]').value = String(Math.max(0, Number(row.querySelector('[data-closure-full]').value) - 1));
+        row.dataset.previousCross = String(crossQuantity(row));
+        update();
+        row.querySelector('[data-closure-cross-list] [data-closure-cross-row]:last-child select')?.focus();
+    }));
     form.addEventListener('input', event => {
         const row = event.target.closest('[data-closure-line]');
-        if (row && event.target.matches('[data-closure-empty], [data-closure-noexchange]')) {
+        if (row && event.target.matches('[data-closure-empty], [data-closure-noexchange], [data-closure-cross-qty]')) {
             const fullInput = row.querySelector('[data-closure-full]');
             const balance = Number(row.dataset.balance);
             const emptyInput = row.querySelector('[data-closure-empty]');
@@ -276,14 +334,26 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
             const previousTotal = Number(fullInput.value || 0)
                 + Number(row.dataset.previousEmpty || 0)
                 + Number(row.dataset.previousNoexchange || 0);
+            const previousWithCross = previousTotal + Number(row.dataset.previousCross || 0);
             if (event.target === emptyInput) emptyInput.value = String(clamp(emptyInput.value, balance - clamp(noExchangeInput?.value, balance)));
             if (event.target === noExchangeInput) noExchangeInput.value = String(clamp(noExchangeInput.value, balance - clamp(emptyInput.value, balance)));
             const empty = Number(emptyInput.value || 0);
             const noExchange = Number(noExchangeInput?.value || 0);
-            fullInput.value = String(Math.max(0, Math.min(balance, previousTotal) - empty - noExchange));
+            fullInput.value = String(Math.max(0, Math.min(balance, previousWithCross) - empty - noExchange - crossQuantity(row)));
             row.dataset.previousEmpty = String(empty);
             row.dataset.previousNoexchange = String(noExchange);
+            row.dataset.previousCross = String(crossQuantity(row));
         }
+        update();
+    });
+    form.addEventListener('click', event => {
+        const button = event.target.closest('[data-closure-cross-remove]');
+        if (!button) return;
+        const row = button.closest('[data-closure-line]');
+        const removed = Number(button.closest('[data-closure-cross-row]').querySelector('[data-closure-cross-qty]').value) || 0;
+        button.closest('[data-closure-cross-row]').remove();
+        row.querySelector('[data-closure-full]').value = String(Number(row.querySelector('[data-closure-full]').value) + removed);
+        row.dataset.previousCross = String(crossQuantity(row));
         update();
     });
     form.addEventListener('submit', event => {
@@ -299,6 +369,7 @@ document.querySelectorAll('[data-daily-closure-form]').forEach(form => {
         closureConfirmDialog.querySelector('[data-closure-confirm-date]').textContent = form.dataset.businessDate;
         closureConfirmDialog.querySelector('[data-closure-confirm-full]').textContent = sum('[data-closure-full]');
         closureConfirmDialog.querySelector('[data-closure-confirm-empty]').textContent = sum('[data-closure-empty]');
+        closureConfirmDialog.querySelector('[data-closure-confirm-cross]').textContent = rows.reduce((total, row) => total + crossQuantity(row), 0);
         closureConfirmDialog.querySelector('[data-closure-confirm-noexchange]').textContent = sum('[data-closure-noexchange]');
         closureConfirmDialog.querySelector('[data-closure-confirm-total]').textContent = form.querySelector('[data-closure-total-value]').textContent;
         closureConfirmDialog.showModal();

@@ -9,17 +9,19 @@ use App\Models\Location;
 use App\Models\OperationalExpense;
 use App\Models\StockDamageEvent;
 use App\Services\InventoryBalances;
+use App\Services\PendingStandClosures;
 use App\Services\SalesMetrics;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request, SalesMetrics $salesMetrics, InventoryBalances $balances)
+    public function index(Request $request, SalesMetrics $salesMetrics, InventoryBalances $balances, PendingStandClosures $pendingStandClosures)
     {
         $month = $request->validate(['month' => ['nullable', 'date_format:Y-m']])['month'] ?? now()->format('Y-m');
         $monthStart = CarbonImmutable::parse($month.'-01', config('app.timezone'));
         $user = $request->user();
+        $pendingClosures = $pendingStandClosures->forUser($user);
         $canViewDailyExpenses = $user->hasPermission('expenses.daily.view');
         $canViewMonthlyExpenses = $user->hasPermission('expenses.monthly.view');
         $today = CarbonImmutable::today(config('app.timezone'));
@@ -141,7 +143,7 @@ class DashboardController extends Controller
         $dailySalesQuantity = $salesMetrics === null ? null
             : collect($visibleSalesChannels)->sum(fn (string $channel) => $salesMetrics[$channel]['today_quantity']);
         return view('dashboard.index', compact(
-            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'totalUnits', 'productCount', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'canViewDailyExpenses', 'canViewMonthlyExpenses', 'canOpenExpenses', 'dailyExpenseCents', 'monthlyExpenseCents', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'canViewStandRevenue', 'standOverview'
+            'rows', 'totalInvestmentCents', 'warehouseFull', 'warehouseEmpty', 'warehouseTotal', 'damagedInvestmentCents', 'damagedUnits', 'resellerProfitCents', 'unitProfitCents', 'productCount', 'unpricedCount', 'topRows', 'highestInvestmentCents', 'salesMetrics', 'visibleSalesChannels', 'dailySalesRevenueCents', 'dailySalesQuantity', 'canManageProducts', 'canViewSalesProfit', 'canViewSalesHistory', 'canViewDailyExpenses', 'canViewMonthlyExpenses', 'canOpenExpenses', 'dailyExpenseCents', 'monthlyExpenseCents', 'month', 'topPurchased', 'highestPurchased', 'assignedStand', 'assignedStandStocks', 'assignedStandAvailable', 'assignedStandEmpty', 'assignedStandDamaged', 'canViewStandOverview', 'canViewStandRevenue', 'standOverview', 'pendingClosures', 'totalUnits'
         ));
     }
 

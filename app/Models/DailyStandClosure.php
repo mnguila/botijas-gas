@@ -14,6 +14,7 @@ class DailyStandClosure extends Model
     protected $casts = ['business_date' => 'date', 'cancelled_at' => 'datetime'];
 
     public function items() { return $this->hasMany(DailyStandClosureItem::class); }
+    public function exchanges() { return $this->hasMany(DailyStandClosureExchange::class); }
     public function location() { return $this->belongsTo(Location::class); }
     public function saleOrder() { return $this->belongsTo(SaleOrder::class); }
     public function createdBy() { return $this->belongsTo(User::class, 'created_by_user_id'); }

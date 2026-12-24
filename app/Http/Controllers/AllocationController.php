@@ -10,6 +10,8 @@ use App\Models\ProductAllocation;
 use App\Models\ProductStandStock;
 use App\Models\ProductSale;
 use App\Services\InventoryBalances;
+use App\Services\PendingStandClosures;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -45,7 +47,7 @@ class AllocationController extends Controller
         return view('allocations.index', compact('products', 'allocatableProducts', 'stands', 'activeStands', 'standStock', 'standDamaged', 'standCurrent', 'centralStock', 'centralDamaged', 'inTransitStock', 'centralTotal', 'inTransitTotal', 'standTotals', 'overallTotal', 'allocationStands', 'allocationsByStand'));
     }
 
-    public function store(Request $request, InventoryBalances $balances)
+    public function store(Request $request, InventoryBalances $balances, PendingStandClosures $pendingClosures)
     {
         $plate = $request->input('truck_plate');
         $driver = $request->input('driver_name');
@@ -100,7 +102,7 @@ class AllocationController extends Controller
             'product_id' => $data['product_id'], 'location_id' => $data['location_id'], 'quantity' => $data['quantity'],
         ]];
 
-        DB::transaction(function () use ($data, $lines, $batch, $request, $balances) {
+        DB::transaction(function () use ($data, $lines, $batch, $request, $balances, $pendingClosures) {
             $products = collect($lines)->pluck('product_id')->unique()->sort()->mapWithKeys(
                 fn ($id) => [(int) $id => $balances->lockProduct((int) $id)]
             );
@@ -123,6 +125,11 @@ class AllocationController extends Controller
                 $stand = Location::whereKey($locationId)->where('is_sales_point', true)
                     ->where('kind', 'physical')->where('is_active', true)->lockForUpdate()->first();
                 if (! $stand) throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'Escolha uma banca ou posto físico ativo.']);
+                $pending = $pendingClosures->firstForLocationBefore($stand->id, today()->toDateString());
+                if ($pending) {
+                    $day = Carbon::parse($pending->business_date)->format('d/m/Y');
+                    throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => "Feche primeiro {$stand->name} no dia {$day} antes de alocar novas botijas."]);
+                }
                 if (DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', today())->whereNull('cancelled_at')->exists()) {
                     throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'A banca já tem o fecho de hoje. Novas entregas só podem entrar depois de cancelar e corrigir o fecho.']);
                 }

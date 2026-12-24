@@ -11,6 +11,7 @@ class DailyStandClosureItem extends Model
         'empty_return_quantity', 'no_exchange_quantity', 'no_exchange_unit_price', 'unit_price', 'unit_cost',
         'debt_before_quantity', 'debt_after_quantity', 'digital_sold_quantity',
         'digital_no_exchange_quantity', 'digital_sales_total',
+        'opening_full_quantity', 'opening_empty_quantity', 'opening_damaged_quantity',
     ];
 
     protected $casts = [
@@ -18,6 +19,7 @@ class DailyStandClosureItem extends Model
         'full_return_quantity' => 'integer', 'empty_return_quantity' => 'integer', 'empty_stock_return_quantity' => 'integer',
         'no_exchange_quantity' => 'integer', 'debt_before_quantity' => 'integer', 'debt_after_quantity' => 'integer',
         'digital_sold_quantity' => 'integer', 'digital_no_exchange_quantity' => 'integer', 'digital_sales_total' => 'decimal:2',
+        'opening_full_quantity' => 'integer', 'opening_empty_quantity' => 'integer', 'opening_damaged_quantity' => 'integer',
     ];
 
     public function product() { return $this->belongsTo(Product::class)->withTrashed(); }

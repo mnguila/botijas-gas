@@ -6,6 +6,7 @@ use App\Models\DailyStandClosure;
 use App\Models\Location;
 use App\Models\Permission;
 use App\Models\Product;
+use App\Models\ProductAllocation;
 use App\Models\ProductSale;
 use App\Models\ProductStandStock;
 use App\Models\SaleOrder;
@@ -42,6 +43,86 @@ class DailyStandClosureTest extends TestCase
         ];
     }
 
+    public function test_previous_day_must_be_closed_before_next_closure_or_allocation(): void
+    {
+        [$stand, $product] = $this->prepare();
+        $previousDate = now()->toDateString();
+        $this->travel(1)->days();
+
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2])
+            ->assertSessionHasErrors('location_id');
+        $this->assertSame(1, ProductAllocation::count());
+        $this->get('/daily-closings?location_id='.$stand->id)->assertOk()
+            ->assertSee('Existe um fecho anterior por concluir.')
+            ->assertSee('Abrir o fecho pendente');
+        $this->post('/daily-closings', $this->closingData($stand, $product))
+            ->assertSessionHasErrors('business_date');
+        $this->assertSame(0, DailyStandClosure::count());
+
+        $this->post('/daily-closings', [
+            ...$this->closingData($stand, $product, 3, 6),
+            'business_date' => $previousDate,
+            'difference_reason' => 'Uma botija continua na banca',
+        ])->assertRedirect(route('daily-closings.index', [
+            'date' => $previousDate, 'history_date' => $previousDate, 'location_id' => $stand->id,
+        ]));
+        $this->assertSame($previousDate, DailyStandClosure::firstOrFail()->business_date->toDateString());
+
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2])
+            ->assertSessionHas('success');
+        $this->assertSame(2, ProductAllocation::count());
+    }
+
+    public function test_closure_exchanges_full_cylinder_for_another_models_empty_and_can_reverse_it(): void
+    {
+        [$stand, $petro] = $this->prepare();
+        $galp = Product::create(['brand' => 'Galp', 'weight_kg' => 9, 'quantity' => 3,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+
+        $this->get('/daily-closings?location_id='.$stand->id)->assertOk()
+            ->assertSee('Adicionar troca de modelo')->assertSee($galp->label);
+        $this->post('/daily-closings', [
+            ...$this->closingData($stand, $petro, 9, 0),
+            'exchanges' => [['sold_product_id' => $petro->id, 'returned_product_id' => $galp->id, 'quantity' => 1]],
+        ])->assertSessionHas('success');
+
+        $closure = DailyStandClosure::firstOrFail();
+        $this->assertSame(19, $petro->fresh()->quantity);
+        $this->assertSame(3, $galp->fresh()->quantity);
+        $this->assertSame(1, $galp->fresh()->empty_quantity);
+        $this->assertSame(23, $petro->fresh()->quantity + $galp->fresh()->quantity + $galp->fresh()->empty_quantity);
+        $this->assertDatabaseHas('daily_stand_closure_exchanges', ['daily_stand_closure_id' => $closure->id,
+            'sold_product_id' => $petro->id, 'returned_product_id' => $galp->id, 'quantity' => 1]);
+        $this->assertDatabaseHas('product_sales', ['product_id' => $petro->id, 'empty_product_id' => $galp->id,
+            'quantity' => 1, 'unit_price' => 160, 'full_before' => 20, 'full_after' => 19,
+            'received_empty_before' => 0, 'received_empty_after' => 1]);
+        $this->get('/daily-closings')->assertOk()->assertSee('Troca: '.$petro->label.' → '.$galp->label.' vazia (1)');
+        $this->get('/daily-closings/print?date='.now()->toDateString())->assertOk()
+            ->assertSee('Troca: '.$petro->label.' → '.$galp->label.' vazia');
+        $this->get('/products/'.$galp->id.'/history')->assertOk()
+            ->assertSee('Entrada de vazias por troca na venda')->assertSee($petro->label)
+            ->assertSee('Vazias: 0')->assertSee('Vazias: 1');
+
+        $this->post('/daily-closings/'.$closure->id.'/cancel', ['cancellation_reason' => 'Correção'])
+            ->assertSessionHas('success');
+        $this->assertSame(20, $petro->fresh()->quantity);
+        $this->assertSame(0, $galp->fresh()->empty_quantity);
+        $this->assertSame(10, ProductStandStock::where('product_id', $petro->id)->firstOrFail()->quantity);
+    }
+
+    public function test_closure_rejects_exchange_with_different_weight(): void
+    {
+        [$stand, $petro] = $this->prepare();
+        $other = Product::create(['brand' => 'Galp', 'weight_kg' => 12, 'quantity' => 3,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $this->post('/daily-closings', [
+            ...$this->closingData($stand, $petro, 9, 0),
+            'exchanges' => [['sold_product_id' => $petro->id, 'returned_product_id' => $other->id, 'quantity' => 1]],
+        ])->assertSessionHasErrors('exchanges.0.returned_product_id');
+        $this->assertSame(20, $petro->fresh()->quantity);
+        $this->assertSame(0, DailyStandClosure::count());
+    }
+
     public function test_closure_never_accepts_more_cylinders_than_the_stand_has(): void
     {
         [$stand, $product] = $this->prepare();
@@ -75,6 +156,8 @@ class DailyStandClosureTest extends TestCase
             ->assertViewHas('totalCents', 124000)
             ->assertViewHas('wholesale', fn ($rows) => $rows->sum('quantity') === 2)
             ->assertSee('Banca · '.$stand->name)
+            ->assertSee('Estoque da banca antes das vendas')
+            ->assertSee('<th class="num">Cheias</th><th class="num">Vazias</th><th class="num">Avariadas</th>', false)
             ->assertSee('Armazém central · Vendas a grosso')
             ->assertSee('Imprimir / guardar PDF');
         $this->get('/daily-closings/print?date='.now()->addDay()->toDateString())->assertSessionHasErrors('date');
@@ -91,6 +174,20 @@ class DailyStandClosureTest extends TestCase
         $this->actingAs($clerk)->get('/daily-closings/print?date='.$date)->assertOk()
             ->assertViewHas('totalCents', 96000)
             ->assertDontSee('Armazém central · Vendas a grosso');
+    }
+
+    public function test_daily_report_shows_company_stock_before_wholesale_sale_when_recorded(): void
+    {
+        [$stand, $product] = $this->prepare();
+        $this->post('/sales/wholesale', [
+            'items' => [['product_id' => $product->id, 'quantity' => 2]],
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'Motorista',
+        ])->assertSessionHas('success');
+
+        $this->get('/daily-closings/print?date='.now()->toDateString())->assertOk()
+            ->assertViewHas('wholesale', fn ($rows) => $rows->first()['company_stock_before'] === 20)
+            ->assertSee('Cheias antes da 1.ª venda')
+            ->assertSee('O saldo antes da venda a grosso representa todas as cheias desse produto na empresa');
     }
 
     public function test_closing_form_only_offers_sales_without_exchange_when_product_has_a_price(): void
@@ -248,10 +345,15 @@ class DailyStandClosureTest extends TestCase
             'daily_stand_closure_id' => $closure->id, 'product_id' => $product->id,
             'digital_sold_quantity' => 3, 'sold_quantity' => 3,
             'empty_return_quantity' => 2, 'no_exchange_quantity' => 1,
+            'opening_full_quantity' => 10, 'opening_empty_quantity' => 0, 'opening_damaged_quantity' => 0,
         ]);
         $this->assertSame(14, $product->fresh()->quantity);
         $this->assertSame(14, app(InventoryBalances::class)->centralQuantity($product->fresh()));
         $this->get('/daily-closings?location_id='.$stand->id)->assertSee('1.050,00 MT');
+        $report = $this->get('/daily-closings/print?date='.now()->toDateString())->assertOk()
+            ->assertSee('Estoque da banca antes das vendas')
+            ->assertSee('<th>Produto</th><th class="num">Cheias</th><th class="num">Vazias</th><th class="num">Avariadas</th>', false);
+        $this->assertMatchesRegularExpression('/<td class="num">10<\/td>\s*<td class="num">0<\/td>\s*<td class="num">0<\/td>/', $report->getContent());
     }
 
     public function test_all_unsold_cylinders_return_without_creating_a_sale(): void

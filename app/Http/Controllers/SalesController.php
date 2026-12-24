@@ -401,6 +401,8 @@ class SalesController extends Controller
                     throw ValidationException::withMessages(["items.{$index}.quantity" => "Estoque central insuficiente para {$product->label}. Disponível: {$available}."]);
                 }
 
+                $fullBefore = $product->quantity;
+                $emptyBefore = $product->empty_quantity;
                 $product->decrement('quantity', (int) $item['quantity']);
                 $emptyProduct = $emptyInventory->receive($product, (int) $item['quantity']);
                 ProductSale::create([
@@ -413,6 +415,8 @@ class SalesController extends Controller
                     'unit_cost' => $product->purchase_price, 'truck_plate' => $data['truck_plate'],
                     'driver_name' => $data['driver_name'], 'created_by_user_id' => $request->user()->id,
                     'note' => $data['note'] ?? null, 'sold_at' => $order->sold_at,
+                    'full_before' => $fullBefore, 'full_after' => $fullBefore - (int) $item['quantity'],
+                    'empty_before' => $emptyBefore, 'empty_after' => $emptyBefore + (int) $item['quantity'],
                 ]);
             }
 
@@ -474,6 +478,8 @@ class SalesController extends Controller
                     throw ValidationException::withMessages(["items.{$index}.sale_mode" => "Defina o preço da venda de botija com gás de {$product->label} antes de vender sem receber uma botija vazia."]);
                 }
 
+                $fullBefore = $product->quantity;
+                $emptyBefore = $product->empty_quantity;
                 if ($standBalance) $standBalance->decrement('quantity', (int) $item['quantity']);
                 $product->decrement('quantity', (int) $item['quantity']);
                 $emptyProduct = $noExchange ? null : $emptyInventory->receive($product, (int) $item['quantity'], $isWarehouse ? null : $stand->id);
@@ -485,6 +491,8 @@ class SalesController extends Controller
                     'unit_cost' => $product->purchase_price, 'created_by_user_id' => $request->user()->id,
                     'note' => $noExchange ? trim('Sem troca · '.($data['note'] ?? ''), ' ·') : ($data['note'] ?? null),
                     'sold_at' => $order->sold_at,
+                    'full_before' => $fullBefore, 'full_after' => $fullBefore - (int) $item['quantity'],
+                    'empty_before' => $emptyBefore, 'empty_after' => $emptyBefore + ($noExchange ? 0 : (int) $item['quantity']),
                 ]);
             }
         });

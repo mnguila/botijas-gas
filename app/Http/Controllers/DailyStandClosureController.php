@@ -11,6 +11,7 @@ use App\Models\ProductStandStock;
 use App\Models\SaleOrder;
 use App\Services\InventoryBalances;
 use App\Services\EmptyCylinderInventory;
+use App\Services\PendingStandClosures;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 
 class DailyStandClosureController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, PendingStandClosures $pendingClosures)
     {
         $data = $request->validate([
             'date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
@@ -57,6 +58,7 @@ class DailyStandClosureController extends Controller
             ->merge($balancesByLocation->values()->flatMap(fn ($rows) => $rows->keys()))
             ->merge($digitalByLocation->values()->flatMap(fn ($rows) => $rows->keys()))->unique();
         $products = Product::withTrashed()->whereIn('id', $allProductIds)->get()->keyBy('id');
+        $exchangeProducts = Product::orderBy('weight_kg')->orderBy('brand')->get(['id', 'brand', 'weight_kg'])->keyBy('id');
         $closingStands = $stands->filter(fn (Location $stand) => $relevantIds->contains($stand->id))
             ->map(function (Location $stand) use ($sentByLocation, $balancesByLocation, $emptyBalancesByLocation, $digitalByLocation, $existingByLocation) {
                 $sent = $sentByLocation->get($stand->id, collect());
@@ -77,12 +79,14 @@ class DailyStandClosureController extends Controller
         $sentTotal = $closingStands->sum(fn ($row) => $row['sent']->sum());
         $closedCount = $closingStands->filter(fn ($row) => $row['existing'] !== null)->count();
         $selectedClosingStand = $locationId ? $closingStands->first(fn ($row) => $row['stand']->id === $locationId) : null;
-        $history = DailyStandClosure::with(['items.product', 'location', 'createdBy', 'saleOrder'])
+        $pendingEarlierClosure = $selectedClosingStand && ! $selectedClosingStand['existing']
+            ? $pendingClosures->firstForLocationBefore($selectedClosingStand['stand']->id, $date) : null;
+        $history = DailyStandClosure::with(['items.product', 'exchanges.soldProduct', 'exchanges.returnedProduct', 'location', 'createdBy', 'saleOrder'])
             ->when($point, fn ($query) => $query->where('location_id', $point->id))
             ->whereDate('business_date', $historyDate)
             ->orderByDesc('business_date')->orderByDesc('id')->paginate(25)->withQueryString();
 
-        return view('sales.daily-closings', compact('date', 'historyDate', 'locationId', 'closingStands', 'selectedClosingStand', 'sentTotal', 'closedCount', 'products', 'history'));
+        return view('sales.daily-closings', compact('date', 'historyDate', 'locationId', 'closingStands', 'selectedClosingStand', 'pendingEarlierClosure', 'sentTotal', 'closedCount', 'products', 'exchangeProducts', 'history'));
     }
 
     public function printReport(Request $request)
@@ -92,7 +96,7 @@ class DailyStandClosureController extends Controller
         abort_if($point && ! in_array($point->kind, ['physical', 'warehouse'], true), 403);
         $standId = $point?->kind === 'physical' ? $point->id : null;
 
-        $closures = DailyStandClosure::with(['location', 'items.product'])
+        $closures = DailyStandClosure::with(['location', 'items.product', 'exchanges.soldProduct', 'exchanges.returnedProduct'])
             ->whereDate('business_date', $date)->whereNull('cancelled_at')
             ->when($standId, fn ($query) => $query->where('location_id', $standId))
             ->get()->keyBy('location_id');
@@ -124,17 +128,18 @@ class DailyStandClosureController extends Controller
     {
         return $sales->groupBy(fn (ProductSale $sale) => $sale->product_id.'|'.($sale->channel === 'unit' && $sale->empty_product_id === null ? 'no_exchange' : 'exchange'))
             ->map(function ($items) {
-                $first = $items->first();
+                $first = $items->sortBy(fn (ProductSale $sale) => ($sale->sold_at ?? $sale->created_at)->format('Y-m-d H:i:s').'-'.str_pad((string) $sale->id, 12, '0', STR_PAD_LEFT))->first();
                 return [
                     'product' => $first->product?->label ?? 'Produto removido',
                     'mode' => $first->channel === 'wholesale' ? 'Grosso' : ($first->empty_product_id === null ? 'Botija com gás' : 'Gás'),
                     'quantity' => $items->sum(fn (ProductSale $sale) => $sale->quantity - $sale->refunded_quantity),
                     'amount_cents' => $items->sum(fn (ProductSale $sale) => ($sale->quantity - $sale->refunded_quantity) * (int) round((float) $sale->unit_price * 100)),
+                    'company_stock_before' => $first->full_before,
                 ];
             })->sortBy(fn (array $line) => $line['product'].'|'.$line['mode'])->values();
     }
 
-    public function store(Request $request, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory)
+    public function store(Request $request, InventoryBalances $balances, EmptyCylinderInventory $emptyInventory, PendingStandClosures $pendingClosures)
     {
         $data = $request->validate([
             'business_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
@@ -145,17 +150,26 @@ class DailyStandClosureController extends Controller
             'lines.*.no_exchange_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
             'lines.*.sold_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
             'lines.*.empty_stock_return' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'exchanges' => ['nullable', 'array', 'max:100'],
+            'exchanges.*.sold_product_id' => ['required', 'integer', 'exists:products,id'],
+            'exchanges.*.returned_product_id' => ['required', 'integer', 'exists:products,id'],
+            'exchanges.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
             'difference_reason' => ['nullable', 'string', 'max:1000'],
             'note' => ['nullable', 'string', 'max:1000'],
         ]);
         $point = $request->user()->is_super_admin ? null : $request->user()->salesLocation;
         abort_if($point && ($point->kind === 'physical' ? $point->id !== (int) $data['location_id'] : $point->kind !== 'warehouse'), 403);
 
-        DB::transaction(function () use ($request, $data, $balances, $emptyInventory) {
+        DB::transaction(function () use ($request, $data, $balances, $emptyInventory, $pendingClosures) {
                 $stand = Location::whereKey($data['location_id'])->where('kind', 'physical')
                     ->where('is_sales_point', true)->lockForUpdate()->firstOrFail();
                 if (DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', $data['business_date'])->whereNull('cancelled_at')->exists()) {
                     throw ValidationException::withMessages(['business_date' => 'Esta banca já tem fecho registado para o dia.']);
+                }
+                $pending = $pendingClosures->firstForLocationBefore($stand->id, $data['business_date']);
+                if ($pending) {
+                    $day = Carbon::parse($pending->business_date)->format('d/m/Y');
+                    throw ValidationException::withMessages(['business_date' => "Feche primeiro {$stand->name} no dia {$day} antes de registar este fecho."]);
                 }
                 $digitalSales = $this->digitalSalesOnDate([$stand->id], $data['business_date'])->get($stand->id, collect());
                 $sent = $this->sentOnDate($stand->id, $data['business_date']);
@@ -165,6 +179,24 @@ class DailyStandClosureController extends Controller
                     ->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
                 if ($expected === [] || $submitted !== $expected) {
                     throw ValidationException::withMessages(['lines' => 'Informe as devoluções de todos os produtos enviados ou ainda pendentes nesta banca.']);
+                }
+
+                $exchangeRows = [];
+                $crossSold = [];
+                foreach ($data['exchanges'] ?? [] as $index => $exchange) {
+                    $soldId = (int) $exchange['sold_product_id'];
+                    $returnedId = (int) $exchange['returned_product_id'];
+                    if (! in_array($soldId, $expected, true) || $soldId === $returnedId) {
+                        throw ValidationException::withMessages(["exchanges.{$index}.sold_product_id" => 'Selecione um modelo enviado à banca e um modelo vazio diferente.']);
+                    }
+                    $soldProduct = Product::whereKey($soldId)->firstOrFail();
+                    $returnedProduct = Product::whereKey($returnedId)->firstOrFail();
+                    if ((float) $soldProduct->weight_kg !== (float) $returnedProduct->weight_kg) {
+                        throw ValidationException::withMessages(["exchanges.{$index}.returned_product_id" => 'A botija vazia recebida deve ter os mesmos kg da botija vendida.']);
+                    }
+                    $quantity = (int) $exchange['quantity'];
+                    $crossSold[$soldId] = ($crossSold[$soldId] ?? 0) + $quantity;
+                    $exchangeRows[] = compact('soldId', 'returnedId', 'quantity');
                 }
 
                 $prepared = [];
@@ -184,7 +216,7 @@ class DailyStandClosureController extends Controller
                     if (! empty($line['sold_quantity'])) {
                         throw ValidationException::withMessages(["lines.{$productId}.sold_quantity" => 'Para botijas com gás, as vazias devolvidas já determinam as vendas.']);
                     }
-                    $sold = $empty + $noExchange;
+                    $sold = $empty + $noExchange + ($crossSold[$productId] ?? 0);
                     $returned = $full + $sold;
                     $stock = ProductStandStock::where('product_id', $productId)->where('location_id', $stand->id)->lockForUpdate()->first();
                     if (! $stock || $stock->available_quantity < $returned) {
@@ -195,8 +227,13 @@ class DailyStandClosureController extends Controller
                     }
                     $debtBefore = $stock->debt_quantity;
                     $debtAfter = $stock->available_quantity - $returned;
+                    $openingFull = $stock->available_quantity + $digitalSold;
+                    $digitalExchange = $digitalSold - $digitalNoExchange;
+                    $openingEmpty = $stock->empty_quantity >= $digitalExchange
+                        ? $stock->empty_quantity - $digitalExchange : null;
+                    $openingDamaged = $stock->damaged_quantity;
                     $hasDifference = $hasDifference || $debtAfter > 0 || $stock->empty_quantity > $emptyStockReturn;
-                    if ($empty > 0 && ! $product->isReadyForSale()) {
+                    if (($empty > 0 || ($crossSold[$productId] ?? 0) > 0) && ! $product->isReadyForSale()) {
                         throw ValidationException::withMessages(["lines.{$productId}.empty_return" => "{$product->label}: falta definir o preço da venda de gás."]);
                     }
                     if ($noExchange > 0 && ((float) $product->purchase_price <= 0 || (float) $product->unit_no_exchange_price <= 0)) {
@@ -205,7 +242,7 @@ class DailyStandClosureController extends Controller
                     if ($sold > 0 && $product->quantity < $sold) {
                         throw ValidationException::withMessages(["lines.{$productId}.empty_return" => "{$product->label}: não é possível registar a venda com o estoque ou preços atuais."]);
                     }
-                    $prepared[] = compact('product', 'stock', 'sentQuantity', 'digitalSold', 'digitalNoExchange', 'digitalTotal', 'sold', 'full', 'empty', 'noExchange', 'returned', 'emptyStockReturn', 'debtBefore', 'debtAfter');
+                    $prepared[] = compact('product', 'stock', 'sentQuantity', 'digitalSold', 'digitalNoExchange', 'digitalTotal', 'sold', 'full', 'empty', 'noExchange', 'returned', 'emptyStockReturn', 'debtBefore', 'debtAfter', 'openingFull', 'openingEmpty', 'openingDamaged');
                 }
                 if ($hasDifference && blank($data['difference_reason'] ?? null)) {
                     throw ValidationException::withMessages(['difference_reason' => 'Indique o motivo das botijas com gás ou vazias que ficaram por devolver na banca.']);
@@ -227,11 +264,16 @@ class DailyStandClosureController extends Controller
                     'difference_reason' => $hasDifference ? trim($data['difference_reason']) : null,
                     'note' => $data['note'] ?? null,
                 ]);
+                $crossFullBefore = [];
                 foreach ($prepared as $row) {
                     ['product' => $product, 'stock' => $stock, 'sentQuantity' => $sentQuantity,
                         'digitalSold' => $digitalSold, 'digitalNoExchange' => $digitalNoExchange, 'digitalTotal' => $digitalTotal,
                         'sold' => $sold, 'full' => $full, 'empty' => $empty, 'noExchange' => $noExchange, 'returned' => $returned,
-                        'emptyStockReturn' => $emptyStockReturn, 'debtBefore' => $debtBefore, 'debtAfter' => $debtAfter] = $row;
+                        'emptyStockReturn' => $emptyStockReturn, 'debtBefore' => $debtBefore, 'debtAfter' => $debtAfter,
+                        'openingFull' => $openingFull, 'openingEmpty' => $openingEmpty, 'openingDamaged' => $openingDamaged] = $row;
+                    $fullBefore = $product->quantity;
+                    $emptyBefore = $product->empty_quantity;
+                    $crossFullBefore[$product->id] = $fullBefore - $empty - $noExchange;
                     if ($returned > 0) $stock->decrement('quantity', $returned);
                     if ($emptyStockReturn > 0) $stock->decrement('empty_quantity', $emptyStockReturn);
                     $stock->update(['debt_quantity' => $debtAfter]);
@@ -248,6 +290,8 @@ class DailyStandClosureController extends Controller
                         'full_return_quantity' => $full,
                         'empty_return_quantity' => $empty, 'empty_stock_return_quantity' => $emptyStockReturn,
                         'debt_before_quantity' => $debtBefore, 'debt_after_quantity' => $debtAfter,
+                        'opening_full_quantity' => $openingFull, 'opening_empty_quantity' => $openingEmpty,
+                        'opening_damaged_quantity' => $openingDamaged,
                         'unit_price' => $product->unit_price, 'unit_cost' => $product->purchase_price,
                     ]);
                     if ($empty > 0) {
@@ -259,6 +303,8 @@ class DailyStandClosureController extends Controller
                             'unit_cost' => $product->purchase_price,
                             'created_by_user_id' => $request->user()->id,
                             'note' => 'Fecho diário #'.$closure->id, 'sold_at' => $soldAt,
+                            'full_before' => $fullBefore, 'full_after' => $fullBefore - $empty,
+                            'empty_before' => $emptyBefore, 'empty_after' => $emptyBefore + $empty,
                         ]);
                     }
                     if ($noExchange > 0) {
@@ -269,12 +315,38 @@ class DailyStandClosureController extends Controller
                             'unit_cost' => $product->purchase_price,
                             'created_by_user_id' => $request->user()->id,
                             'note' => 'Fecho diário #'.$closure->id.' · Sem troca', 'sold_at' => $soldAt,
+                            'full_before' => $fullBefore - $empty, 'full_after' => $fullBefore - $empty - $noExchange,
+                            'empty_before' => $emptyBefore + $empty, 'empty_after' => $emptyBefore + $empty,
                         ]);
                     }
                 }
+                foreach ($exchangeRows as ['soldId' => $soldId, 'returnedId' => $returnedId, 'quantity' => $quantity]) {
+                    $soldProduct = $balances->lockProduct($soldId);
+                    $returnedProduct = $balances->lockProduct($returnedId);
+                    $returnedFullBefore = $returnedProduct->quantity;
+                    $returnedEmptyBefore = $returnedProduct->empty_quantity;
+                    $soldEmpty = $soldProduct->empty_quantity;
+                    $emptyInventory->receive($returnedProduct, $quantity);
+                    $closure->exchanges()->create([
+                        'sold_product_id' => $soldId, 'returned_product_id' => $returnedId, 'quantity' => $quantity,
+                    ]);
+                    ProductSale::create([
+                        'sale_order_id' => $order->id, 'product_id' => $soldId, 'empty_product_id' => $returnedId,
+                        'channel' => 'unit', 'location_id' => $stand->id,
+                        'quantity' => $quantity, 'unit_price' => $soldProduct->unit_price,
+                        'unit_cost' => $soldProduct->purchase_price,
+                        'created_by_user_id' => $request->user()->id,
+                        'note' => 'Fecho diário #'.$closure->id.' · Troca de modelo', 'sold_at' => $soldAt,
+                        'full_before' => $crossFullBefore[$soldId], 'full_after' => $crossFullBefore[$soldId] - $quantity,
+                        'empty_before' => $soldEmpty, 'empty_after' => $soldEmpty,
+                        'received_full_before' => $returnedFullBefore, 'received_full_after' => $returnedFullBefore,
+                        'received_empty_before' => $returnedEmptyBefore, 'received_empty_after' => $returnedEmptyBefore + $quantity,
+                    ]);
+                    $crossFullBefore[$soldId] -= $quantity;
+                }
         });
 
-        return redirect()->route('daily-closings.index', ['date' => $data['business_date'], 'location_id' => $data['location_id']])
+        return redirect()->route('daily-closings.index', ['date' => $data['business_date'], 'history_date' => $data['business_date'], 'location_id' => $data['location_id']])
             ->with('success', 'Fecho diário registado. As vendas e eventuais botijas em dívida foram contabilizadas.');
     }
 
@@ -284,7 +356,7 @@ class DailyStandClosureController extends Controller
         $data = $request->validate(['cancellation_reason' => ['required', 'string', 'max:500']]);
         DB::transaction(function () use ($request, $closure, $balances, $emptyInventory, $data) {
             $stand = Location::whereKey($closure->location_id)->lockForUpdate()->firstOrFail();
-            $closure = DailyStandClosure::with('items')->whereKey($closure->id)->lockForUpdate()->firstOrFail();
+            $closure = DailyStandClosure::with(['items', 'exchanges'])->whereKey($closure->id)->lockForUpdate()->firstOrFail();
             abort_if($closure->cancelled_at, 409, 'Este fecho já foi cancelado.');
             abort_if(DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', '>', $closure->business_date)
                 ->whereNull('cancelled_at')->exists(), 409, 'Cancele primeiro os fechos posteriores desta banca.');
@@ -297,7 +369,8 @@ class DailyStandClosureController extends Controller
                     || $product->quantity > 1000000000 - $item->sold_quantity) {
                     throw ValidationException::withMessages(['cancellation_reason' => "Não é possível reverter {$product->label}: o saldo do armazém mudou após este fecho."]);
                 }
-                if ($balances->centralEmptyQuantity($product) < $item->empty_return_quantity + $item->empty_stock_return_quantity) {
+                if ($balances->centralEmptyQuantity($product) < $item->empty_return_quantity + $item->empty_stock_return_quantity
+                    + $closure->exchanges->where('returned_product_id', $product->id)->sum('quantity')) {
                     throw ValidationException::withMessages(['cancellation_reason' => "Não é possível reverter {$product->label}: as vazias recebidas já saíram do armazém."]);
                 }
                 $standStock = ProductStandStock::where('product_id', $product->id)->where('location_id', $stand->id)->lockForUpdate()->first();
@@ -305,6 +378,15 @@ class DailyStandClosureController extends Controller
                     throw ValidationException::withMessages(['cancellation_reason' => "Não é possível reverter {$product->label}: a dívida da banca mudou após este fecho."]);
                 }
                 $prepared[] = [$item, $product, $standStock];
+            }
+            foreach ($closure->exchanges->groupBy('returned_product_id') as $returnedId => $exchanges) {
+                $returnedProduct = $balances->lockProduct((int) $returnedId, true);
+                if ($balances->centralEmptyQuantity($returnedProduct) < $exchanges->sum('quantity')) {
+                    throw ValidationException::withMessages(['cancellation_reason' => "Não é possível reverter {$returnedProduct->label}: as vazias recebidas já saíram do armazém."]);
+                }
+            }
+            foreach ($closure->exchanges as $exchange) {
+                $emptyInventory->reverse($exchange->returned_product_id, $exchange->quantity);
             }
             foreach ($prepared as [$item, $product, $standStock]) {
                 if ($item->empty_product_id && $item->empty_return_quantity > 0) {

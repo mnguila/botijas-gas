@@ -79,6 +79,14 @@
                             @elseif($canViewDebtNotifications && $notificationTotal === 0 && !$canViewDamageNotifications)
                                 <p>Não há botijas em dívida nas bancas.</p>
                             @endif
+                            @if($pendingClosureTotal > 0)
+                                <h3>Fechos diários pendentes</h3>
+                                <p><b>{{ $pendingClosureTotal }}</b> {{ $pendingClosureTotal === 1 ? 'banca e dia por fechar' : 'bancas e dias por fechar' }}.</p>
+                                <ul>@foreach($pendingClosures->take(6) as $pending)
+                                    <li><a href="{{ route('daily-closings.index', ['date' => $pending->business_date, 'location_id' => $pending->location_id]) }}">{{ $pending->location?->name ?? 'Banca removida' }} · {{ \Carbon\Carbon::parse($pending->business_date)->format('d/m/Y') }}</a></li>
+                                @endforeach</ul>
+                                @if($pendingClosureTotal > 6)<p>Há mais {{ $pendingClosureTotal - 6 }} fechos pendentes no Dashboard.</p>@endif
+                            @endif
                             @if($pendingSupplierOrderTotal > 0)
                                 <h3>Encomendas ao fornecedor</h3>
                                 <p><b>{{ $pendingSupplierOrderTotal }}</b> {{ $pendingSupplierOrderTotal === 1 ? 'encomenda aguarda' : 'encomendas aguardam' }} receção.</p>
