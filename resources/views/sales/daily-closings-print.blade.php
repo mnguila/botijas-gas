@@ -12,7 +12,7 @@
 <body>
     <div class="actions"><a href="{{ route('daily-closings.index', ['date' => $date]) }}">← Voltar aos fechos</a><button type="button" onclick="window.print()">Imprimir / guardar PDF</button></div>
     <main class="sheet">
-        <header><div><span class="eyebrow">Botija POS</span><h1>Resumo diário de vendas</h1><p>{{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}{{ $standId ? ' · Banca atribuída' : ' · Todas as bancas e armazém central' }}</p></div><div class="generated">Gerado em {{ now()->format('d/m/Y H:i') }}</div></header>
+        <header><div><span class="eyebrow">Botija POS</span><h1>Resumo diário de vendas</h1><p>{{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}{{ $standId ? ' · Banca atribuída' : ' · Todas as bancas e armazém central' }}</p></div><div class="generated">Gerado em {{ now()->format('d/m/Y H:i') }}<br>Impresso por: {{ auth()->user()->name }}</div></header>
 
         @forelse($stands as $row)
             <section>

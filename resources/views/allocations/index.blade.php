@@ -14,6 +14,7 @@
         <p class="muted">Indique o transporte uma vez. Para cada banca, preencha apenas as quantidades dos tipos de botija que vai entregar.</p>
         <form method="post" action="{{ route('allocations.store') }}" data-allocation-trip>@csrf
             <div class="fields">
+                <label>Data da distribuição<input type="date" name="allocation_date" max="{{ today()->toDateString() }}" value="{{ old('allocation_date', today()->toDateString()) }}" required></label>
                 <label>Matrícula do camião<input name="truck_plate" maxlength="30" value="{{ old('truck_plate') }}" placeholder="Ex.: ABC-123-MP" required></label>
                 <label>Nome do motorista<input name="driver_name" maxlength="100" value="{{ old('driver_name') }}" required></label>
             </div>
@@ -91,9 +92,9 @@
             @endif
         </div>
     <div class="tablewrap"><table>
-        <thead><tr><th>Data</th><th>Viagem / camião</th><th>Produto</th><th class="num">Quantidade</th><th>Registado por</th><th>Observação</th><th>Correções</th></tr></thead>
+        <thead><tr><th>Distribuição</th><th>Viagem / camião</th><th>Produto</th><th class="num">Quantidade</th><th>Registado por</th><th>Observação</th><th>Correções</th></tr></thead>
         <tbody>@foreach($standAllocations as $allocation)<tr>
-            <td>{{ $allocation->created_at->format('d/m/Y H:i') }}</td>
+            <td>{{ ($allocation->allocation_date ?? $allocation->created_at)->format('d/m/Y') }}<small class="sale-date">Registado em {{ $allocation->created_at->format('d/m/Y H:i') }}</small></td>
             <td>@if($allocation->dispatch)<strong>Viagem #{{ $allocation->dispatch->id }} · {{ $allocation->dispatch->truck_plate }}</strong><small class="sale-date">{{ $allocation->dispatch->driver_name }}</small>@else<span class="muted">Registo anterior</span>@endif</td>
             <td>{{ $allocation->product->label }} @if($allocation->cancelled_at)<small class="allocation-cancelled-label">Cancelada</small>@endif</td>
             <td class="num">{{ number_format($allocation->quantity, 0, ',', '.') }}</td>

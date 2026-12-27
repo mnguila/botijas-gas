@@ -87,6 +87,7 @@ class AllocationController extends Controller
         }
         $batch = $request->exists('lines');
         $data = $request->validate([
+            'allocation_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'truck_plate' => [$batch ? 'required' : 'nullable', 'required_with:driver_name', 'string', 'max:30'],
             'driver_name' => [$batch ? 'required' : 'nullable', 'required_with:truck_plate', 'string', 'max:100'],
             'lines' => [$batch ? 'required' : 'prohibited', 'array', 'min:1', 'max:40'],
@@ -101,8 +102,9 @@ class AllocationController extends Controller
         $lines = $batch ? $data['lines'] : [[
             'product_id' => $data['product_id'], 'location_id' => $data['location_id'], 'quantity' => $data['quantity'],
         ]];
+        $allocationDate = $data['allocation_date'] ?? today()->toDateString();
 
-        DB::transaction(function () use ($data, $lines, $batch, $request, $balances, $pendingClosures) {
+        DB::transaction(function () use ($data, $lines, $batch, $request, $balances, $pendingClosures, $allocationDate) {
             $products = collect($lines)->pluck('product_id')->unique()->sort()->mapWithKeys(
                 fn ($id) => [(int) $id => $balances->lockProduct((int) $id)]
             );
@@ -125,13 +127,21 @@ class AllocationController extends Controller
                 $stand = Location::whereKey($locationId)->where('is_sales_point', true)
                     ->where('kind', 'physical')->where('is_active', true)->lockForUpdate()->first();
                 if (! $stand) throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'Escolha uma banca ou posto físico ativo.']);
-                $pending = $pendingClosures->firstForLocationBefore($stand->id, today()->toDateString());
+                $pending = $pendingClosures->firstForLocationBefore($stand->id, $allocationDate);
                 if ($pending) {
                     $day = Carbon::parse($pending->business_date)->format('d/m/Y');
                     throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => "Feche primeiro {$stand->name} no dia {$day} antes de alocar novas botijas."]);
                 }
-                if (DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', today())->whereNull('cancelled_at')->exists()) {
-                    throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'A banca já tem o fecho de hoje. Novas entregas só podem entrar depois de cancelar e corrigir o fecho.']);
+                if (DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', '>=', $allocationDate)->whereNull('cancelled_at')->exists()) {
+                    throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'A banca já tem um fecho neste dia ou num dia posterior. Corrija os fechos antes de registar esta distribuição.']);
+                }
+                if (ProductAllocation::where('location_id', $stand->id)->whereNull('cancelled_at')
+                    ->whereRaw('DATE(COALESCE(allocation_date, created_at)) > ?', [$allocationDate])->exists()) {
+                    throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'Já existem distribuições posteriores para esta banca. Registe as distribuições por ordem de data.']);
+                }
+                if (ProductSale::where('channel', 'unit')->where('location_id', $stand->id)->whereNull('cancelled_at')
+                    ->whereDate('sold_at', '>', $allocationDate)->exists()) {
+                    throw ValidationException::withMessages([$batch ? "lines.{$index}.location_id" : 'location_id' => 'Já existem vendas posteriores nesta banca. Reconcilie esses movimentos antes de registar esta distribuição.']);
                 }
                 $stands[$locationId] = $stand;
             }
@@ -148,7 +158,7 @@ class AllocationController extends Controller
                 )->increment('quantity', (int) $line['quantity']);
                 ProductAllocation::create([
                     'product_id' => $productId, 'location_id' => $locationId,
-                    'quantity' => (int) $line['quantity'],
+                    'quantity' => (int) $line['quantity'], 'allocation_date' => $allocationDate,
                     'allocation_dispatch_id' => $dispatch?->id,
                     'created_by_user_id' => $request->user()->id,
                     'note' => $data['note'] ?? null,
@@ -286,7 +296,7 @@ class AllocationController extends Controller
         $this->assertNoLaterClosure($entry->location_id, $entry);
         if (ProductSale::where('channel', 'unit')->where('location_id', $entry->location_id)
             ->where('product_id', $entry->product_id)->whereNull('cancelled_at')
-            ->where('sold_at', '>=', $entry->created_at)->exists()) {
+            ->whereDate('sold_at', '>=', $entry->allocation_date?->toDateString() ?? $entry->created_at->toDateString())->exists()) {
             throw ValidationException::withMessages(['quantity' => 'Esta alocação já foi seguida de uma venda nesta banca. Cancele ou reconcilie a venda antes de corrigir a alocação.']);
         }
     }
@@ -294,7 +304,7 @@ class AllocationController extends Controller
     private function assertNoLaterClosure(int $locationId, ProductAllocation $entry): void
     {
         if (DailyStandClosure::where('location_id', $locationId)
-            ->whereDate('business_date', '>=', $entry->created_at->toDateString())
+            ->whereDate('business_date', '>=', $entry->allocation_date?->toDateString() ?? $entry->created_at->toDateString())
             ->whereNull('cancelled_at')->exists()) {
             throw ValidationException::withMessages(['quantity' => 'Esta banca já tem um fecho diário que depende deste período. Cancele ou reconcilie o fecho antes de corrigir a alocação.']);
         }

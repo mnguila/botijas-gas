@@ -28,6 +28,48 @@ class AllocationDispatchTest extends TestCase
         return $user;
     }
 
+    public function test_previous_day_distribution_can_be_closed_on_its_actual_date(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $yesterday = today()->subDay()->toDateString();
+
+        $this->get('/allocations')->assertOk()->assertSee('name="allocation_date"', false);
+        $this->post('/allocations', [
+            'allocation_date' => $yesterday, 'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João',
+            'stand_allocations' => [['location_id' => $stand->id, 'quantities' => [$product->id => 3]]],
+        ])->assertSessionHas('success');
+        $allocation = ProductAllocation::firstOrFail();
+        $this->assertSame($yesterday, $allocation->allocation_date->toDateString());
+        $this->assertSame(today()->toDateString(), $allocation->created_at->toDateString());
+        $this->get('/daily-closings?date='.$yesterday.'&location_id='.$stand->id)->assertOk()
+            ->assertSee('Banca Centro');
+        $this->post('/daily-closings', [
+            'business_date' => $yesterday, 'location_id' => $stand->id,
+            'lines' => [$product->id => ['full_return' => 3, 'empty_return' => 0]],
+        ])->assertSessionHas('success');
+        $this->assertDatabaseHas('daily_stand_closure_items', ['product_id' => $product->id, 'sent_quantity' => 3]);
+        $this->assertSame(0, ProductStandStock::firstOrFail()->quantity);
+    }
+
+    public function test_historical_distribution_rejects_future_dates_and_later_stand_movements(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $data = ['product_id' => $product->id, 'location_id' => $stand->id, 'quantity' => 2];
+
+        $this->post('/allocations', [...$data, 'allocation_date' => today()->addDay()->toDateString()])
+            ->assertSessionHasErrors('allocation_date');
+        $this->post('/allocations', $data)->assertSessionHas('success');
+        $this->post('/allocations', [...$data, 'allocation_date' => today()->subDay()->toDateString()])
+            ->assertSessionHasErrors('location_id');
+        $this->assertSame(1, ProductAllocation::count());
+    }
+
     public function test_user_with_allocation_group_permission_can_register_trip_but_cannot_correct_it(): void
     {
         $this->artisan('db:seed')->assertSuccessful();

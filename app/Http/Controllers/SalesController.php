@@ -7,6 +7,7 @@ use App\Models\DailyStandClosure;
 use App\Models\Location;
 use App\Models\OperationalExpense;
 use App\Models\Product;
+use App\Models\ProductAllocation;
 use App\Models\ProductSale;
 use App\Models\ProductStandStock;
 use App\Models\StockDamageEvent;
@@ -348,6 +349,7 @@ class SalesController extends Controller
             'driver_name' => is_string($driver) ? trim($driver) : $driver,
         ]);
         $data = $request->validate([
+            'sale_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'items' => ['required', 'array', 'min:1', 'max:20'],
             'items.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
@@ -383,7 +385,7 @@ class SalesController extends Controller
                 'vehicle_location_id' => $assignedVehicle?->id,
                 'truck_plate' => $data['truck_plate'], 'driver_name' => $data['driver_name'],
                 'created_by_user_id' => $request->user()->id, 'note' => $data['note'] ?? null,
-                'sold_at' => now(),
+                'sold_at' => CarbonImmutable::parse($data['sale_date'] ?? today()->toDateString())->setTimeFrom(now()),
             ]);
 
             foreach ($data['items'] as $index => $item) {
@@ -434,6 +436,7 @@ class SalesController extends Controller
     {
         $this->normalizeLegacyItems($request);
         $data = $request->validate([
+            'sale_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'items' => ['required', 'array', 'min:1', 'max:20'],
             'items.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
@@ -451,14 +454,26 @@ class SalesController extends Controller
                 ->whereIn('kind', ['physical', 'warehouse'])->where('is_active', true)->lockForUpdate()->first();
             if (! $stand) throw ValidationException::withMessages(['location_id' => 'Escolha uma banca ou o armazém central.']);
             $isWarehouse = $stand->kind === 'warehouse';
-            if (! $isWarehouse && DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', now()->toDateString())->whereNull('cancelled_at')->exists()) {
-                throw ValidationException::withMessages(['location_id' => 'Esta banca já tem o fecho diário registado.']);
+            $saleDate = $data['sale_date'] ?? today()->toDateString();
+            if (! $isWarehouse && DailyStandClosure::where('location_id', $stand->id)->whereDate('business_date', '>=', $saleDate)->whereNull('cancelled_at')->exists()) {
+                throw ValidationException::withMessages(['sale_date' => 'Esta banca já tem um fecho neste dia ou num dia posterior. Corrija os fechos antes de registar a venda.']);
+            }
+            if (! $isWarehouse && $saleDate !== today()->toDateString()) {
+                if (ProductAllocation::where('location_id', $stand->id)->whereNull('cancelled_at')
+                    ->whereRaw('DATE(COALESCE(allocation_date, created_at)) > ?', [$saleDate])->exists()) {
+                    throw ValidationException::withMessages(['sale_date' => 'Já existem distribuições posteriores nesta banca. Registe as vendas por ordem de data.']);
+                }
+                if (ProductSale::where('channel', 'unit')->where('location_id', $stand->id)->whereNull('cancelled_at')
+                    ->whereDate('sold_at', '>', $saleDate)->exists()) {
+                    throw ValidationException::withMessages(['sale_date' => 'Já existem vendas posteriores nesta banca. Registe as vendas por ordem de data.']);
+                }
             }
             $order = SaleOrder::create([
                 'channel' => 'unit', 'customer_id' => $data['customer_id'] ?? null,
                 'location_id' => $stand->id,
                 'created_by_user_id' => $request->user()->id,
-                'note' => $data['note'] ?? null, 'sold_at' => now(),
+                'note' => $data['note'] ?? null,
+                'sold_at' => CarbonImmutable::parse($saleDate)->setTimeFrom(now()),
             ]);
 
             foreach ($data['items'] as $index => $item) {

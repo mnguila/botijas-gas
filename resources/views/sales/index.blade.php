@@ -14,6 +14,7 @@
         <form method="post" action="{{ route('sales.wholesale') }}" data-sale-confirm="Venda a grosso">@csrf
             <input type="hidden" name="form_type" value="wholesale">
             <div class="fields">
+                <label>Data da venda<input type="date" name="sale_date" max="{{ today()->toDateString() }}" value="{{ old('form_type') === 'wholesale' ? old('sale_date', today()->toDateString()) : today()->toDateString() }}" required></label>
                 @if(! $assignedPoint)
                     <label class="field-wide">Armazém de origem<select name="location_id" required><option value="">Selecione o armazém</option>@foreach($warehouses as $warehouse)<option value="{{ $warehouse->id }}" @selected(old('form_type') === 'wholesale' && old('location_id') == $warehouse->id)>{{ $warehouse->name }}</option>@endforeach</select></label>
                 @endif
@@ -49,6 +50,7 @@
         <form method="post" action="{{ route('sales.unit') }}" data-sale-confirm="Venda por unidade">@csrf
             <input type="hidden" name="form_type" value="unit">
             <div class="fields">
+                <label>Data da venda<input type="date" name="sale_date" max="{{ today()->toDateString() }}" value="{{ old('form_type') === 'unit' ? old('sale_date', today()->toDateString()) : today()->toDateString() }}" required></label>
                 <label>Local de venda<select name="location_id" required><option value="">Selecione o local</option>@foreach($stands as $stand)<option value="{{ $stand->id }}" @selected((old('form_type') === 'unit' ? old('location_id') : $assignedPoint?->id) == $stand->id)>{{ $stand->name }}</option>@endforeach</select></label>
                 <label>Cliente<select name="customer_id"><option value="">Cliente genérico</option>@foreach($customers as $customer)<option value="{{ $customer->id }}" @selected(old('form_type') === 'unit' && old('customer_id') == $customer->id)>{{ $customer->name }}@if($customer->nuit) · NUIT {{ $customer->nuit }}@endif</option>@endforeach</select></label>
             </div>
@@ -81,6 +83,7 @@
         <h2 id="sale-confirm-title">Confirmar venda</h2>
         <p id="sale-confirm-message" data-sale-confirm-message></p>
         <dl class="sale-confirm-details">
+            <div><dt>Data da venda</dt><dd data-sale-confirm-date></dd></div>
             <div><dt>Cliente</dt><dd data-sale-confirm-customer></dd></div>
             <div data-sale-confirm-discount-row hidden><dt>Desconto por botija</dt><dd data-sale-confirm-discount></dd></div>
             <div class="sale-confirm-destination-row"><dt>Destino / posto</dt><dd data-sale-confirm-destination></dd></div>
@@ -146,6 +149,7 @@
                     <p><strong>Cliente:</strong> {{ $order->customer?->name ?? 'Cliente genérico' }}@if($order->customer?->nuit) · NUIT {{ $order->customer->nuit }}@endif</p>
                     <p><strong>Destino / posto:</strong> @if($order->channel === 'wholesale'){{ $order->truck_plate }} · {{ $order->driver_name }}@if($order->location) · Origem: {{ $order->location->name }}@endif @else{{ $order->location?->name ?? '—' }}@endif</p>
                     <p><strong>Registado por:</strong> {{ $order->createdBy?->name ?? '—' }}</p>
+                    <p><strong>Registado em:</strong> {{ $order->created_at->format('d/m/Y H:i') }}</p>
                     @foreach($order->items as $item)
                         <p>{{ $item->product?->label ?? 'Produto removido #'.$item->product_id }}: {{ number_format($item->quantity - $item->refunded_quantity, 0, ',', '.') }} × {{ number_format($item->unit_price, 2, ',', '.') }} MT @if($order->channel === 'unit') · {{ $item->empty_product_id ? 'Venda de gás' : 'Venda de botija com gás' }} @endif @if($item->unit_discount > 0) · Desconto: {{ number_format($item->unit_discount, 2, ',', '.') }} MT por botija @endif</p>
                         @if($item->refunded_quantity > 0)<p>{{ number_format($item->refunded_quantity, 0, ',', '.') }} reembolsadas</p>@endif
@@ -328,6 +332,8 @@ document.querySelectorAll('form[data-sale-confirm]').forEach(form => {
             : form.querySelector('[name="location_id"]').selectedOptions[0]?.textContent.trim();
 
         saleConfirmDialog.querySelector('[data-sale-confirm-message]').textContent = `Confirma o registo desta ${type.toLowerCase()}?`;
+        const saleDate = form.querySelector('[name="sale_date"]').value;
+        saleConfirmDialog.querySelector('[data-sale-confirm-date]').textContent = saleDate ? saleDate.split('-').reverse().join('/') : '—';
         saleConfirmDialog.querySelector('[data-sale-confirm-customer]').textContent = customer.selectedOptions[0]?.textContent.trim() || 'Cliente genérico';
         const discount = Number(customer.selectedOptions[0]?.dataset.discount || 0);
         const eligible = customer.selectedOptions[0]?.dataset.discountProducts || 'all';

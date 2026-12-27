@@ -39,7 +39,8 @@ class DailyStandClosureController extends Controller
         abort_if($locationId && ! $stands->contains('id', $locationId), 403);
         $standIds = $stands->pluck('id');
         $digitalByLocation = $this->digitalSalesOnDate($standIds->all(), $date);
-        $sentByLocation = ProductAllocation::whereIn('location_id', $standIds)->whereNull('cancelled_at')->whereDate('created_at', $date)
+        $sentByLocation = ProductAllocation::whereIn('location_id', $standIds)->whereNull('cancelled_at')
+            ->whereRaw('DATE(COALESCE(allocation_date, created_at)) = ?', [$date])
             ->select('location_id', 'product_id')->selectRaw('SUM(quantity) as sent_quantity')
             ->groupBy('location_id', 'product_id')->get()->groupBy('location_id')
             ->map(fn ($rows) => $rows->mapWithKeys(fn ($row) => [$row->product_id => (int) $row->sent_quantity]));
@@ -424,7 +425,8 @@ class DailyStandClosureController extends Controller
 
     private function sentOnDate(int $locationId, string $date)
     {
-        return ProductAllocation::where('location_id', $locationId)->whereNull('cancelled_at')->whereDate('created_at', $date)
+        return ProductAllocation::where('location_id', $locationId)->whereNull('cancelled_at')
+            ->whereRaw('DATE(COALESCE(allocation_date, created_at)) = ?', [$date])
             ->select('product_id')->selectRaw('SUM(quantity) as sent_quantity')->groupBy('product_id')
             ->pluck('sent_quantity', 'product_id')->map(fn ($quantity) => (int) $quantity);
     }

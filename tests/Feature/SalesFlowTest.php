@@ -31,6 +31,55 @@ class SalesFlowTest extends TestCase
         return $user;
     }
 
+    public function test_wholesale_and_unit_sales_can_use_a_previous_business_date(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 12,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $day = today()->subDay()->toDateString();
+
+        $this->get(route('sales.wholesale.index'))->assertOk()->assertSee('name="sale_date"', false);
+        $this->get(route('sales.unit.index'))->assertOk()->assertSee('name="sale_date"', false);
+        $this->post('/allocations', ['allocation_date' => $day, 'product_id' => $product->id,
+            'location_id' => $stand->id, 'quantity' => 3])->assertSessionHas('success');
+        $this->post('/sales/wholesale', ['sale_date' => $day, 'product_id' => $product->id,
+            'quantity' => 2, 'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João'])
+            ->assertSessionHas('success');
+        $this->post('/sales/unit', ['sale_date' => $day, 'product_id' => $product->id,
+            'quantity' => 1, 'location_id' => $stand->id])->assertSessionHas('success');
+
+        $this->assertSame([$day, $day], SaleOrder::orderBy('id')->get()->map(fn ($order) => $order->sold_at->toDateString())->all());
+        $this->assertSame([$day, $day], ProductSale::orderBy('id')->get()->map(fn ($sale) => $sale->sold_at->toDateString())->all());
+        $this->assertSame(1, ProductStandStock::firstOrFail()->empty_quantity);
+        $this->get('/sales/history?period=day&date='.$day)->assertOk()->assertSee('440,00 MT');
+        $this->post('/daily-closings', [
+            'business_date' => $day, 'location_id' => $stand->id,
+            'lines' => [$product->id => ['full_return' => 2, 'empty_return' => 0, 'empty_stock_return' => 1]],
+        ])->assertSessionHas('success');
+        $this->assertDatabaseHas('daily_stand_closure_items', [
+            'product_id' => $product->id, 'sent_quantity' => 3, 'digital_sold_quantity' => 1,
+        ]);
+    }
+
+    public function test_sale_date_cannot_be_future_or_precede_later_stand_movements(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 10,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $day = today()->subDay()->toDateString();
+
+        $this->post('/sales/wholesale', ['sale_date' => today()->addDay()->toDateString(),
+            'product_id' => $product->id, 'quantity' => 1, 'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João'])
+            ->assertSessionHasErrors('sale_date');
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id,
+            'quantity' => 3])->assertSessionHas('success');
+        $this->post('/sales/unit', ['sale_date' => $day, 'product_id' => $product->id,
+            'quantity' => 1, 'location_id' => $stand->id])->assertSessionHasErrors('sale_date');
+        $this->assertSame(0, SaleOrder::count());
+    }
+
     public function test_sale_menus_open_separate_pages_for_each_permission(): void
     {
         $this->artisan('db:seed')->assertSuccessful();

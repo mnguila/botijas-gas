@@ -159,6 +159,7 @@ class DailyStandClosureTest extends TestCase
             ->assertSee('Estoque da banca antes das vendas')
             ->assertSee('<th class="num">Cheias</th><th class="num">Vazias</th><th class="num">Avariadas</th>', false)
             ->assertSee('Armazém central · Vendas a grosso')
+            ->assertSee('Impresso por: Administrador')
             ->assertSee('Imprimir / guardar PDF');
         $this->get('/daily-closings/print?date='.now()->addDay()->toDateString())->assertSessionHasErrors('date');
 
@@ -173,6 +174,7 @@ class DailyStandClosureTest extends TestCase
         ));
         $this->actingAs($clerk)->get('/daily-closings/print?date='.$date)->assertOk()
             ->assertViewHas('totalCents', 96000)
+            ->assertSee('Impresso por: Banca')
             ->assertDontSee('Armazém central · Vendas a grosso');
     }
 
