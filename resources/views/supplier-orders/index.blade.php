@@ -1,8 +1,10 @@
 @extends('layouts.app')
 @section('title', 'Encomendas ao fornecedor')
 @section('content')
-<span class="section-eyebrow">Controle de botijas</span>
-<h2 class="page-title">Encomendas ao fornecedor</h2>
+<div class="operations-heading">
+    <div><span class="section-eyebrow">Controle de botijas</span><h2 class="page-title">Encomendas ao fornecedor</h2></div>
+    <a class="small-link" href="{{ route('supplier-orders.history') }}">Ver histórico de encomendas →</a>
+</div>
 <p class="page-subtitle">{{ $canRequest ? 'Prepare os pedidos com as botijas vazias disponíveis no armazém.' : 'Registe as botijas com gás recebidas.' }} As vazias são reservadas ao criar a encomenda e as cheias entram no estoque quando a receção é registada.</p>
 
 <div class="supplier-summary">
@@ -36,7 +38,7 @@
 @endif
 
 <section class="panel">
-    <h2>Histórico de encomendas</h2>
+    <h2>Encomendas por receber</h2>
     <div class="tablewrap"><table>
         <thead><tr><th>N.º</th><th>Data</th><th class="num">Encomendadas</th><th class="num">Recebidas</th><th>Estado</th><th>Ação</th></tr></thead>
         <tbody>@forelse($orders as $order)
@@ -50,7 +52,7 @@
                         <button type="button" class="smallbtn danger" data-supplier-cancel-open data-order-id="{{ $order->id }}" data-url="{{ route('supplier-orders.cancel', $order) }}">Cancelar</button>
                     @endif
                 </div></td></tr>
-        @empty<tr><td colspan="6" class="muted">Ainda não existem encomendas.</td></tr>@endforelse</tbody>
+        @empty<tr><td colspan="6" class="muted">Não há encomendas por receber. Consulte o histórico para ver as encomendas concluídas ou canceladas.</td></tr>@endforelse</tbody>
     </table></div>
     {{ $orders->links() }}
 </section>

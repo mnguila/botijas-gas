@@ -36,7 +36,7 @@
     @if($order->supplier_name)<p><strong>Fornecedor:</strong> {{ $order->supplier_name }}</p>@endif
     @if($order->reference)<p><strong>Referência:</strong> {{ $order->reference }}</p>@endif
     @if($order->sent_at)<p><strong>Preparada para receção:</strong> {{ $order->sent_at->format('d/m/Y H:i') }} por {{ $order->sentBy?->name ?? 'Utilizador removido' }}</p>@endif
-    @if($order->received_at)<p><strong>Concluída:</strong> {{ $order->received_at->format('d/m/Y H:i') }}</p>@endif
+    @if($order->received_at)<p><strong>Concluída:</strong> {{ $order->received_at->format('d/m/Y') }}</p>@endif
     @if($order->cancelled_at)
         <p><strong>Cancelada:</strong> {{ $order->cancelled_at->format('d/m/Y H:i') }} por {{ $order->cancelledBy?->name ?? 'Utilizador não registado' }}</p>
         <p><strong>Motivo do cancelamento:</strong> {{ $order->cancellation_reason ?? 'Não registado anteriormente.' }}</p>
@@ -46,7 +46,7 @@
         <h3>Receções registadas</h3>
         <div class="tablewrap"><table><thead><tr><th>Data</th><th>Produto</th><th class="num">Quantidade</th><th>Guia do fornecedor</th><th>Utilizador</th></tr></thead><tbody>
             @foreach($order->items->flatMap(fn ($item) => $item->receipts->map(fn ($receipt) => ['item' => $item, 'receipt' => $receipt]))->sortByDesc(fn ($row) => $row['receipt']->received_at) as $row)
-                <tr><td>{{ $row['receipt']->received_at->format('d/m/Y H:i') }}</td><td>{{ $row['item']->product?->label ?? 'Produto removido' }}</td><td class="num">{{ number_format($row['receipt']->quantity, 0, ',', '.') }}</td><td>{{ $row['receipt']->supplier_guide_reference ?? 'Não registada anteriormente' }}</td><td>{{ $row['receipt']->createdBy?->name ?? 'Utilizador removido' }}</td></tr>
+            <tr><td>{{ $row['receipt']->received_at->format('d/m/Y') }}<small class="sale-date">Registada em {{ $row['receipt']->created_at->format('d/m/Y H:i') }}</small></td><td>{{ $row['item']->product?->label ?? 'Produto removido' }}</td><td class="num">{{ number_format($row['receipt']->quantity, 0, ',', '.') }}</td><td>{{ $row['receipt']->supplier_guide_reference ?? 'Não registada anteriormente' }}</td><td>{{ $row['receipt']->createdBy?->name ?? 'Utilizador removido' }}</td></tr>
             @endforeach
         </tbody></table></div>
     @endif
@@ -58,7 +58,9 @@
         <h2 id="supplier-receive-title">Registar receção</h2>
         <p class="muted" data-supplier-receive-product></p>
         <label>Quantidade recebida<input type="number" name="quantity" min="1" max="1000000000" required></label>
+        <label>Data da receção<input type="date" name="receipt_date" max="{{ today()->toDateString() }}" value="{{ old('receipt_date', '') }}" required></label>
         <label>N.º da guia de entrega do fornecedor<input type="text" name="supplier_guide_reference" maxlength="100" placeholder="Ex.: GD-2026-001" required></label>
+        @if($errors->hasAny(['quantity', 'receipt_date', 'supplier_guide_reference']))<p class="stock-dialog-errors" role="alert">{{ $errors->first() }}</p>@endif
         <div class="damage-dialog-actions"><button type="button" class="damage-dialog-dismiss" data-supplier-receive-close>Voltar</button><button type="submit">Confirmar receção</button></div>
     </form>
 </dialog>
@@ -85,6 +87,7 @@
         form.elements['_receive_item_id'].value = button.dataset.itemId;
         form.elements.quantity.value = button.dataset.max;
         form.elements.quantity.max = button.dataset.max;
+        form.elements.receipt_date.value = '';
         form.elements.supplier_guide_reference.value = '';
         dialog.querySelector('[data-supplier-receive-product]').textContent = button.dataset.product;
         dialog.showModal();
@@ -99,6 +102,7 @@
         if (button) {
             open(button);
             form.elements.quantity.value = @json(old('quantity'));
+            form.elements.receipt_date.value = @json(old('receipt_date', ''));
             form.elements.supplier_guide_reference.value = @json(old('supplier_guide_reference', ''));
         }
     }

@@ -6,8 +6,10 @@ use App\Models\Product;
 use App\Models\SupplierOrder;
 use App\Models\SupplierOrderItem;
 use App\Services\InventoryBalances;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class SupplierOrderController extends Controller
@@ -20,12 +22,25 @@ class SupplierOrderController extends Controller
                 ->map(fn (Product $product) => ['product' => $product, 'available' => $balances->centralEmptyQuantity($product)])
                 ->filter(fn (array $row) => $row['available'] > 0)->values()
             : collect();
-        $orders = SupplierOrder::with(['createdBy', 'items'])->latest()->paginate(20);
+        $orders = SupplierOrder::with(['createdBy', 'items'])
+            ->whereIn('status', ['draft', 'sent', 'partial'])->latest()->paginate(20);
         $openCount = SupplierOrder::whereIn('status', ['draft', 'sent', 'partial'])->count();
         $pending = SupplierOrderItem::whereHas('order', fn ($query) => $query->whereIn('status', ['sent', 'partial']))
             ->selectRaw('COALESCE(SUM(quantity - received_quantity), 0) as pending')->value('pending');
 
         return view('supplier-orders.index', compact('products', 'orders', 'pending', 'openCount', 'canRequest'));
+    }
+
+    public function history(Request $request)
+    {
+        $status = $request->validate([
+            'status' => ['nullable', Rule::in(['draft', 'sent', 'partial', 'received', 'cancelled'])],
+        ])['status'] ?? null;
+        $orders = SupplierOrder::with(['createdBy', 'items.product'])
+            ->when($status, fn ($query) => $query->where('status', $status))
+            ->latest()->paginate(20)->withQueryString();
+
+        return view('supplier-orders.history', compact('orders', 'status'));
     }
 
     public function store(Request $request, InventoryBalances $balances)
@@ -92,6 +107,7 @@ class SupplierOrderController extends Controller
         }
         $data = $request->validate([
             'quantity' => ['required', 'integer', 'min:1', 'max:1000000000'],
+            'receipt_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'supplier_guide_reference' => ['required', 'string', 'max:100'],
         ]);
         DB::transaction(function () use ($request, $order, $item, $data, $balances) {
@@ -124,12 +140,14 @@ class SupplierOrderController extends Controller
             $item->increment('received_quantity', $quantity);
             $item->receipts()->create([
                 'quantity' => $quantity, 'supplier_guide_reference' => $data['supplier_guide_reference'],
-                'created_by_user_id' => $request->user()->id, 'received_at' => now(),
+                'created_by_user_id' => $request->user()->id,
+                'received_at' => CarbonImmutable::parse($data['receipt_date'])->setTimeFrom(now()),
                 'full_before' => $fullBefore, 'full_after' => $fullBefore + $quantity,
                 'empty_before' => $emptyBefore, 'empty_after' => $emptyBefore - $quantity,
             ]);
             $hasPending = $order->items()->whereColumn('received_quantity', '<', 'quantity')->exists();
-            $order->update(['status' => $hasPending ? 'partial' : 'received', 'received_at' => $hasPending ? null : now()]);
+            $order->update(['status' => $hasPending ? 'partial' : 'received',
+                'received_at' => $hasPending ? null : CarbonImmutable::parse($data['receipt_date'])->setTimeFrom(now())]);
         });
 
         return back()->with('success', 'Receção registada. As botijas recebidas entraram no estoque com gás do armazém central.');

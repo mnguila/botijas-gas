@@ -33,6 +33,33 @@ class SupplierOrderFlowTest extends TestCase
             'empty_quantity' => $empty, 'damaged_quantity' => 0, 'purchase_price' => 100]);
     }
 
+    public function test_history_button_opens_all_orders_and_can_filter_by_status(): void
+    {
+        $manager = $this->user();
+        $this->actingAs($manager);
+        $product = $this->product();
+        foreach (['sent', 'received', 'cancelled'] as $status) {
+            $order = SupplierOrder::create(['status' => $status, 'created_by_user_id' => $manager->id]);
+            $order->items()->create(['product_id' => $product->id, 'quantity' => 2,
+                'received_quantity' => $status === 'received' ? 2 : 0]);
+        }
+
+        $this->get('/supplier-orders')->assertOk()
+            ->assertSee('href="'.route('supplier-orders.history').'"', false)
+            ->assertSee('Encomendas por receber')
+            ->assertSee('href="'.route('supplier-orders.show', 1).'"', false)
+            ->assertDontSee('href="'.route('supplier-orders.show', 2).'"', false)
+            ->assertDontSee('href="'.route('supplier-orders.show', 3).'"', false);
+        $this->get('/supplier-orders/history')->assertOk()
+            ->assertSee('href="'.route('supplier-orders.show', 1).'"', false)
+            ->assertSee('href="'.route('supplier-orders.show', 2).'"', false)
+            ->assertSee('href="'.route('supplier-orders.show', 3).'"', false);
+        $this->get('/supplier-orders/history?status=received')->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->count() === 1 && $orders->first()->id === 2);
+        $this->get('/supplier-orders/history?status=invalid')->assertSessionHasErrors('status');
+        $this->actingAs($this->user(false))->get('/supplier-orders/history')->assertForbidden();
+    }
+
     public function test_blank_quantities_are_ignored_but_at_least_one_quantity_is_required(): void
     {
         $this->actingAs($this->user());
@@ -81,13 +108,19 @@ class SupplierOrderFlowTest extends TestCase
         $this->get("/supplier-orders/{$order->id}")->assertOk()
             ->assertSee('data-supplier-receive-open', false)
             ->assertSee('id="supplier-receive-dialog"', false)
+            ->assertSee('name="receipt_date" max="'.today()->toDateString().'" value="" required', false)
             ->assertSee('N.º da guia de entrega do fornecedor');
         $receiveA = "/supplier-orders/{$order->id}/items/{$itemA->id}/receipts";
         $this->post($receiveA, ['quantity' => 2])->assertSessionHasErrors('supplier_guide_reference');
-        $this->post($receiveA, ['quantity' => 2, 'supplier_guide_reference' => '   '])->assertSessionHasErrors('supplier_guide_reference');
+        $this->post($receiveA, ['quantity' => 2, 'supplier_guide_reference' => 'GD-001'])->assertSessionHasErrors('receipt_date');
+        $this->post($receiveA, ['quantity' => 2, 'receipt_date' => today()->addDay()->toDateString(), 'supplier_guide_reference' => 'GD-001'])->assertSessionHasErrors('receipt_date');
+        $this->post($receiveA, ['quantity' => 2, 'receipt_date' => today()->toDateString(), 'supplier_guide_reference' => '   '])->assertSessionHasErrors('supplier_guide_reference');
         $this->assertSame(0, SupplierOrderReceipt::count());
-        $this->post($receiveA, ['quantity' => 2, 'supplier_guide_reference' => '  GD-001  '])->assertSessionHas('success');
+        $receiptDate = today()->subDay()->toDateString();
+        $this->post($receiveA, ['quantity' => 2, 'receipt_date' => $receiptDate, 'supplier_guide_reference' => '  GD-001  '])->assertSessionHas('success');
         $this->assertSame('partial', $order->fresh()->status);
+        $this->assertSame($receiptDate, SupplierOrderReceipt::firstOrFail()->received_at->toDateString());
+        $this->get("/supplier-orders/{$order->id}")->assertSee(today()->subDay()->format('d/m/Y'));
         $this->get('/supplier-orders')->assertDontSee('data-url="'.route('supplier-orders.cancel', $order).'"', false);
         $this->post("/supplier-orders/{$order->id}/cancel", ['cancellation_reason' => 'Pedido duplicado'])->assertSessionHasErrors('order');
         $this->assertSame('partial', $order->fresh()->status);
@@ -103,10 +136,11 @@ class SupplierOrderFlowTest extends TestCase
         $this->get(route('products.history', $a))->assertSee('Guia GD-001');
         $this->get(route('products.history', $a))->assertSee('Cheias: 2')->assertSee('Vazias: 10')
             ->assertSee('Cheias: 4')->assertSee('Vazias: 8');
-        $this->post($receiveA, ['quantity' => 5, 'supplier_guide_reference' => 'GD-002'])->assertSessionHasErrors('quantity');
-        $this->post($receiveA, ['quantity' => 4, 'supplier_guide_reference' => 'GD-002'])->assertSessionHas('success');
-        $this->post("/supplier-orders/{$order->id}/items/{$itemB->id}/receipts", ['quantity' => 3, 'supplier_guide_reference' => 'GD-002'])->assertSessionHas('success');
+        $this->post($receiveA, ['quantity' => 5, 'receipt_date' => $receiptDate, 'supplier_guide_reference' => 'GD-002'])->assertSessionHasErrors('quantity');
+        $this->post($receiveA, ['quantity' => 4, 'receipt_date' => $receiptDate, 'supplier_guide_reference' => 'GD-002'])->assertSessionHas('success');
+        $this->post("/supplier-orders/{$order->id}/items/{$itemB->id}/receipts", ['quantity' => 3, 'receipt_date' => $receiptDate, 'supplier_guide_reference' => 'GD-002'])->assertSessionHas('success');
         $this->assertSame('received', $order->fresh()->status);
+        $this->assertSame($receiptDate, $order->fresh()->received_at->toDateString());
         $this->get('/dashboard')->assertDontSee('notification-badge');
         $this->assertSame(0, $balances->atSupplierQuantity($a->fresh()));
         $this->assertSame(2, $balances->centralEmptyQuantity($a->fresh()));
@@ -163,7 +197,7 @@ class SupplierOrderFlowTest extends TestCase
         $this->post("/supplier-orders/{$order->id}/cancel")->assertForbidden();
         $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção')->assertDontSee('Cancelar encomenda');
         $this->get("/supplier-orders/{$order->id}")->assertSee('Registar receção');
-        $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 2, 'supplier_guide_reference' => 'GD-003'])->assertSessionHas('success');
+        $this->post("/supplier-orders/{$order->id}/items/{$item->id}/receipts", ['quantity' => 2, 'receipt_date' => today()->toDateString(), 'supplier_guide_reference' => 'GD-003'])->assertSessionHas('success');
         $this->assertSame('received', $order->fresh()->status);
     }
 
@@ -205,9 +239,9 @@ class SupplierOrderFlowTest extends TestCase
         $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
         $firstItem = $order->items()->where('product_id', $first->id)->firstOrFail();
         $secondItem = $order->items()->where('product_id', $second->id)->firstOrFail();
-        $this->post("/supplier-orders/{$order->id}/items/{$firstItem->id}/receipts", ['quantity' => 4, 'supplier_guide_reference' => 'GUIA-001'])->assertSessionHas('success');
+        $this->post("/supplier-orders/{$order->id}/items/{$firstItem->id}/receipts", ['quantity' => 4, 'receipt_date' => today()->toDateString(), 'supplier_guide_reference' => 'GUIA-001'])->assertSessionHas('success');
         $this->get("/supplier-orders/{$order->id}/print")->assertStatus(409);
-        $this->post("/supplier-orders/{$order->id}/items/{$secondItem->id}/receipts", ['quantity' => 3, 'supplier_guide_reference' => 'GUIA-002'])->assertSessionHas('success');
+        $this->post("/supplier-orders/{$order->id}/items/{$secondItem->id}/receipts", ['quantity' => 3, 'receipt_date' => today()->toDateString(), 'supplier_guide_reference' => 'GUIA-002'])->assertSessionHas('success');
         $response = $this->get("/supplier-orders/{$order->id}/print")->assertOk()
             ->assertSee('Nota de encomenda')->assertSee($first->label)->assertSee($second->label)
             ->assertSee('Quantidade de botijas vazias')->assertSee('Imprimir / guardar PDF')

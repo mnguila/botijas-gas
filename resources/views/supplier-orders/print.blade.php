@@ -39,7 +39,7 @@
     <div class="print-actions"><a href="{{ route('supplier-orders.show', $order) }}">← Voltar à encomenda</a><button type="button" onclick="window.print()">Imprimir / guardar PDF</button></div>
     <main class="sheet">
         <header><div><span class="brand">Botija POS</span><h1>Nota de encomenda</h1></div><div class="number">N.º {{ str_pad((string) $order->id, 6, '0', STR_PAD_LEFT) }}<small>Reposição de botijas vazias</small></div></header>
-        <div class="meta"><div><span>Data da encomenda</span><strong>{{ $order->created_at->format('d/m/Y H:i') }}</strong></div><div><span>Receção concluída</span><strong>{{ $order->received_at?->format('d/m/Y H:i') ?? 'Data não registada' }}</strong></div><div><span>Registada por</span><strong>{{ $order->createdBy?->name ?? 'Utilizador removido' }}</strong></div></div>
+        <div class="meta"><div><span>Data da encomenda</span><strong>{{ $order->created_at->format('d/m/Y H:i') }}</strong></div><div><span>Receção concluída</span><strong>{{ $order->received_at?->format('d/m/Y') ?? 'Data não registada' }}</strong></div><div><span>Registada por</span><strong>{{ $order->createdBy?->name ?? 'Utilizador removido' }}</strong></div></div>
         <h2>Produtos recebidos</h2>
         <table><thead><tr><th>Produto</th><th>Quantidade de botijas vazias</th><th>Recebidas com gás</th></tr></thead>
             <tbody>@foreach($order->items->sortBy('id') as $item)<tr><td>{{ $item->product?->label ?? 'Produto removido' }}</td><td>{{ number_format($item->quantity, 0, ',', '.') }}</td><td>{{ number_format($item->received_quantity, 0, ',', '.') }}</td></tr>@endforeach</tbody>

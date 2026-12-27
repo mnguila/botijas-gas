@@ -59,6 +59,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     });
     Route::middleware('permission:supplier-orders.request,supplier-orders.warehouse')->group(function () {
         Route::get('/supplier-orders', [SupplierOrderController::class, 'index'])->name('supplier-orders.index');
+        Route::get('/supplier-orders/history', [SupplierOrderController::class, 'history'])->name('supplier-orders.history');
         Route::get('/supplier-orders/{order}', [SupplierOrderController::class, 'show'])->name('supplier-orders.show');
         Route::get('/supplier-orders/{order}/print', [SupplierOrderController::class, 'print'])->middleware('permission:documents.print')->name('supplier-orders.print');
     });
