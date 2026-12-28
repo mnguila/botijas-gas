@@ -19,7 +19,7 @@
             <label>Data de referência<input type="date" name="date" value="{{ $period['date'] }}"></label>
             <label>Posto de venda<select name="location_id"><option value="">Todos os postos</option>@foreach($points as $point)<option value="{{ $point->id }}" @selected($selectedPoint?->id === $point->id)>{{ $point->name }}</option>@endforeach</select></label>
         </div>
-        <div class="form-actions"><button type="submit">Consultar vendas</button>@if(auth()->user()->hasPermission('documents.print'))<a class="small-link" href="{{ route('sales.history.pdf', array_filter(['period' => $period['key'], 'date' => $period['date'], 'location_id' => $selectedPoint?->id])) }}">Exportar este período em PDF ↓</a>@endif</div>
+        <div class="form-actions"><button type="submit">Consultar vendas</button>@if(auth()->user()->hasPermission('documents.print'))<a class="small-link" href="{{ route('sales.history.pdf', array_filter(['period' => $period['key'], 'date' => $period['date'], 'location_id' => $selectedPoint?->id])) }}">Exportar este período em PDF ↓</a>@endif<button type="button" class="small-link" data-products-by-point-open aria-haspopup="dialog" aria-controls="products-by-point-dialog">Produtos por posto</button></div>
     </form>
     <p class="muted">A semana começa na segunda-feira. Os valores são líquidos: reembolsos são descontados na data em que ocorreram. Vendas canceladas ficam de fora. O resumo por posto usa a data de referência. As despesas aprovadas são um total da empresa.</p>
 </section>
@@ -63,8 +63,9 @@
     </table></div>
 </section>
 
-<section class="panel">
-    <h2>Produtos por posto · {{ $pointDaily['label'] }}</h2>
+<dialog class="sales-products-dialog" id="products-by-point-dialog" aria-labelledby="products-by-point-title">
+    <div class="sales-products-dialog-content">
+    <div class="sales-products-dialog-heading"><h2 id="products-by-point-title">Produtos por posto · {{ $pointDaily['label'] }}</h2><button type="button" class="sales-products-dialog-close" data-products-by-point-close aria-label="Fechar produtos por posto">×</button></div>
     <p class="muted">Botijas e valores mostram vendas menos reembolsos na data de referência. O estoque é o saldo disponível agora em cada posto, sem as avariadas. O alerta de estoque mínimo das botijas com gás aparece em Produtos e no Dashboard.</p>
     <div class="tablewrap"><table>
         <thead><tr><th>Posto</th><th>Produto</th><th class="num">Botijas líquidas</th><th class="num">Valor líquido</th><th class="num">Estoque disponível</th>@if($canViewSalesProfit)<th class="num">Margem</th>@endif</tr></thead>
@@ -77,7 +78,8 @@
         </tr>@endforeach @endforeach
         @unless($hasProducts)<tr><td colspan="{{ $canViewSalesProfit ? 6 : 5 }}" class="muted">Não há produtos vendidos nem estoque nos postos selecionados.</td></tr>@endunless</tbody>
     </table></div>
-</section>
+    </div>
+</dialog>
 
 <section class="panel">
     <h2>Estoque por tipo de botija · {{ \Carbon\Carbon::parse($period['date'])->format('d/m/Y') }}</h2>
@@ -136,3 +138,13 @@
     @if($refunds->hasPages()){{ $refunds->links() }}@endif
 </section>
 @endsection
+@push('scripts')
+<script>
+(() => {
+    const dialog = document.getElementById('products-by-point-dialog');
+    document.querySelector('[data-products-by-point-open]').addEventListener('click', () => dialog.showModal());
+    dialog.querySelector('[data-products-by-point-close]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+})();
+</script>
+@endpush

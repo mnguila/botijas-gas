@@ -656,6 +656,10 @@ class SalesFlowTest extends TestCase
         $this->actingAs($auditor);
         $this->get('/sales/history?period=day&date=2026-10-22')->assertOk()
             ->assertSee('Vendas diárias')->assertSee('Exportar este período em PDF')
+            ->assertSee('data-products-by-point-open', false)
+            ->assertSee('id="products-by-point-dialog"', false)
+            ->assertSee('data-products-by-point-close', false)
+            ->assertSee('<div class="tablewrap"><table>', false)
             ->assertSee('Dia 22/10/2026')->assertSee('480,00 MT')
             ->assertSee('Despesas operacionais')->assertSee('50,00 MT')
             ->assertDontSee('Lucro:')->assertDontSee('Lucro total:')
