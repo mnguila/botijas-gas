@@ -80,6 +80,11 @@ class SalesController extends Controller
                 ->orderByDesc('created_at')->orderByDesc('id')->paginate(30, ['*'], 'refund_page')->withQueryString(),
             'expenseSummary' => $this->historyExpenseSummary($period),
             'pointDaily' => $this->historyPointDaily($period['date'], $point?->id),
+            'stockMovements' => ProductSale::with(['product', 'emptyProduct', 'order.location'])
+                ->whereDate('sold_at', $period['date'])->whereNull('cancelled_at')
+                ->whereHas('order', fn ($orders) => $orders->whereNull('cancelled_at'))
+                ->when($point, fn ($query) => $query->where('channel', 'unit')->where('location_id', $point->id))
+                ->orderBy('sold_at')->orderBy('id')->paginate(50, ['*'], 'stock_page')->withQueryString(),
             'previousSummary' => $this->historyPreviousSummary($period, $point?->id),
             'points' => Location::whereIn('kind', ['physical', 'warehouse'])->where('is_sales_point', true)->orderBy('name')->get(),
             'selectedPoint' => $point,

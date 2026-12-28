@@ -423,6 +423,20 @@ class SalesFlowTest extends TestCase
         $this->assertSame(5, ProductStandStock::firstOrFail()->quantity);
         $this->assertDatabaseHas('product_sales', ['product_id' => $product->id, 'channel' => 'unit', 'location_id' => $stand->id, 'quantity' => 3, 'unit_price' => 160, 'unit_cost' => 100]);
 
+        $this->get('/sales/history?period=day&date='.today()->toDateString())->assertOk()
+            ->assertSee('Saldos antes e depois das vendas')
+            ->assertSee('Cheias antes')->assertSee('Vazias depois')
+            ->assertViewHas('stockMovements', function ($rows) {
+                $sales = $rows->items();
+                return count($sales) === 2
+                    && $sales[0]->full_before === 20 && $sales[0]->full_after === 15
+                    && $sales[0]->empty_before === 0 && $sales[0]->empty_after === 5
+                    && $sales[1]->full_before === 15 && $sales[1]->full_after === 12
+                    && $sales[1]->empty_before === 5 && $sales[1]->empty_after === 8;
+            });
+        $this->get('/sales/history?period=day&date='.today()->subDay()->toDateString())->assertOk()
+            ->assertViewHas('stockMovements', fn ($rows) => $rows->isEmpty());
+
         $metrics = app(SalesMetrics::class)->build();
         $this->assertSame(70000, $metrics['wholesale']['revenue_cents']);
         $this->assertSame(20000, $metrics['wholesale']['margin_cents']);

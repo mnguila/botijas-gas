@@ -80,6 +80,30 @@
 </section>
 
 <section class="panel">
+    <h2>Saldos antes e depois das vendas · {{ \Carbon\Carbon::parse($period['date'])->format('d/m/Y') }}</h2>
+    <p class="muted">Cada linha mostra o saldo total registado do produto antes e depois da venda. Se uma venda foi lançada com data anterior, estes saldos refletem o momento do registo, sem reconstruir o estoque daquele dia. Reembolsos e outros movimentos posteriores ficam nos seus próprios registos. O traço indica que o saldo não foi guardado numa venda antiga.</p>
+    <div class="tablewrap"><table>
+        <thead><tr><th>Venda / hora</th><th>Tipo</th><th>Produto</th><th>Posto</th><th class="num">Vendidas</th><th class="num">Cheias antes</th><th class="num">Cheias depois</th><th class="num">Vazias antes</th><th class="num">Vazias depois</th></tr></thead>
+        <tbody>@forelse($stockMovements as $movement)<tr>
+            <td><strong>#{{ str_pad((string) $movement->id, 6, '0', STR_PAD_LEFT) }}</strong><small class="sale-date">{{ $movement->sold_at?->format('H:i') ?? '—' }}</small></td>
+            <td>{{ $movement->channel === 'wholesale' ? 'Grosso' : 'Unidade' }}</td>
+            <td><strong>{{ $movement->product?->label ?? 'Produto removido' }}</strong>
+                @if($movement->empty_product_id && $movement->empty_product_id !== $movement->product_id && $movement->received_empty_before !== null)
+                    <small class="sale-date">Vazia recebida: {{ $movement->emptyProduct?->label ?? 'Produto removido' }} · {{ number_format($movement->received_empty_before, 0, ',', '.') }} → {{ number_format($movement->received_empty_after, 0, ',', '.') }}</small>
+                @endif
+            </td>
+            <td>{{ $movement->order?->location?->name ?? 'Armazém central' }}</td>
+            <td class="num">{{ number_format($movement->quantity, 0, ',', '.') }}</td>
+            <td class="num">{{ $movement->full_before === null ? '—' : number_format($movement->full_before, 0, ',', '.') }}</td>
+            <td class="num">{{ $movement->full_after === null ? '—' : number_format($movement->full_after, 0, ',', '.') }}</td>
+            <td class="num">{{ $movement->empty_before === null ? '—' : number_format($movement->empty_before, 0, ',', '.') }}</td>
+            <td class="num">{{ $movement->empty_after === null ? '—' : number_format($movement->empty_after, 0, ',', '.') }}</td>
+        </tr>@empty<tr><td colspan="9" class="muted">Não há vendas com movimentos de estoque nesta data.</td></tr>@endforelse</tbody>
+    </table></div>
+    @if($stockMovements->hasPages()){{ $stockMovements->links() }}@endif
+</section>
+
+<section class="panel">
     <h2>Vendas registadas · {{ $period['label'] }}</h2>
     <p class="muted">A lista abaixo mostra as vendas na data original. Os reembolsos aparecem separadamente pela data em que foram realizados.</p>
     <div class="tablewrap"><table>
