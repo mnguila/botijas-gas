@@ -76,6 +76,7 @@ class DailyStandClosureTest extends TestCase
     public function test_closure_exchanges_full_cylinder_for_another_models_empty_and_can_reverse_it(): void
     {
         [$stand, $petro] = $this->prepare();
+        $petro->update(['allow_model_exchange' => true]);
         $galp = Product::create(['brand' => 'Galp', 'weight_kg' => 9, 'quantity' => 3,
             'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
 
@@ -113,6 +114,7 @@ class DailyStandClosureTest extends TestCase
     public function test_closure_rejects_exchange_with_different_weight(): void
     {
         [$stand, $petro] = $this->prepare();
+        $petro->update(['allow_model_exchange' => true]);
         $other = Product::create(['brand' => 'Galp', 'weight_kg' => 12, 'quantity' => 3,
             'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
         $this->post('/daily-closings', [
@@ -120,6 +122,21 @@ class DailyStandClosureTest extends TestCase
             'exchanges' => [['sold_product_id' => $petro->id, 'returned_product_id' => $other->id, 'quantity' => 1]],
         ])->assertSessionHasErrors('exchanges.0.returned_product_id');
         $this->assertSame(20, $petro->fresh()->quantity);
+        $this->assertSame(0, DailyStandClosure::count());
+    }
+
+    public function test_cross_model_exchange_is_hidden_and_rejected_when_product_has_no_permission(): void
+    {
+        [$stand, $petro] = $this->prepare();
+        $galp = Product::create(['brand' => 'Galp', 'weight_kg' => 9, 'quantity' => 3,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160]);
+
+        $this->get('/daily-closings?location_id='.$stand->id)->assertOk()
+            ->assertDontSee('Adicionar troca de modelo');
+        $this->post('/daily-closings', [
+            ...$this->closingData($stand, $petro, 9, 0),
+            'exchanges' => [['sold_product_id' => $petro->id, 'returned_product_id' => $galp->id, 'quantity' => 1]],
+        ])->assertSessionHasErrors('exchanges.0.sold_product_id');
         $this->assertSame(0, DailyStandClosure::count());
     }
 

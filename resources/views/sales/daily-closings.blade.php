@@ -99,7 +99,7 @@
                                         <label>Vendidas sem troca<input aria-label="Vendas sem troca de {{ $product?->label }} para {{ $stand->name }}" type="number" name="lines[{{ $productId }}][no_exchange_quantity]" data-closure-noexchange min="0" max="{{ $balance }}" inputmode="numeric" value="{{ $isOldForm ? old("lines.{$productId}.no_exchange_quantity", 0) : 0 }}" required></label>
                                     @endif
                                 </div>
-                                @if($product && $exchangeProducts->contains(fn ($candidate) => $candidate->id !== $productId && (float) $candidate->weight_kg === (float) $product->weight_kg))
+                                @if($product?->allow_model_exchange && $exchangeProducts->contains(fn ($candidate) => $candidate->id !== $productId && (float) $candidate->weight_kg === (float) $product->weight_kg))
                                     <div class="daily-closure-cross">
                                         <strong>Troca por outro modelo</strong>
                                         <p class="muted">O cliente levou {{ $product->label }} e entregou uma vazia de outro modelo com {{ $product->weight_kg }} kg.</p>

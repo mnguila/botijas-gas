@@ -22,6 +22,8 @@
         <div class="fields three">
             <label>Quantidade inicial vazia no armazém<input type="number" name="empty_quantity" min="0" max="1000000000" value="{{ old('empty_quantity', 0) }}" required></label>
         </div>
+        <input type="hidden" name="allow_model_exchange" value="0">
+        <label class="product-exchange-option"><input type="checkbox" name="allow_model_exchange" value="1" @checked(old('allow_model_exchange', false))><span><strong>Permitir troca por outro modelo do mesmo peso</strong><small>No fecho diário, esta botija poderá ser vendida recebendo uma vazia de outra marca com os mesmos kg.</small></span></label>
         <div class="fields">
             <label class="field-wide">Descrição do produto <span class="muted">(opcional)</span><textarea name="description" maxlength="1000" rows="3" placeholder="Ex.: Botija de gás doméstico com 9 kg">{{ old('description') }}</textarea></label>
         </div>

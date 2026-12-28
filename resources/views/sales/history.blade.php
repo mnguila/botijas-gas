@@ -100,6 +100,26 @@
 </section>
 
 <section class="panel">
+    <h2>Vendas de botija com gás · caução · {{ $period['label'] }}</h2>
+    <p class="muted">Apenas vendas por unidade em que o cliente levou a botija com gás sem entregar uma vazia. As vendas canceladas ficam de fora; as quantidades reembolsadas aparecem na própria linha.</p>
+    <p><strong>{{ number_format($cautionSummary['quantity'] - $cautionSummary['refunded'], 0, ',', '.') }} botijas líquidas</strong> em {{ number_format($cautionSummary['sales'], 0, ',', '.') }} vendas · {{ number_format($cautionSummary['amount_cents'] / 100, 2, ',', '.') }} MT após reembolsos</p>
+    <div class="tablewrap"><table>
+        <thead><tr><th>Data / venda</th><th>Produto</th><th>Cliente</th><th>Posto</th><th class="num">Vendidas</th><th class="num">Reembolsadas</th><th class="num">Valor líquido</th><th>Registado por</th></tr></thead>
+        <tbody>@forelse($cautionSales as $sale)<tr>
+            <td><strong>#{{ str_pad((string) $sale->id, 6, '0', STR_PAD_LEFT) }}</strong><small class="sale-date">{{ $sale->sold_at?->format('d/m/Y H:i') ?? '—' }}</small></td>
+            <td>{{ $sale->product?->label ?? 'Produto removido' }}</td>
+            <td>{{ $sale->order?->customer?->name ?? 'Cliente genérico' }}</td>
+            <td>{{ $sale->order?->location?->name ?? '—' }}</td>
+            <td class="num">{{ number_format($sale->quantity, 0, ',', '.') }}</td>
+            <td class="num">{{ number_format($sale->refunded_quantity, 0, ',', '.') }}</td>
+            <td class="num">{{ number_format(($sale->quantity - $sale->refunded_quantity) * (float) $sale->unit_price, 2, ',', '.') }} MT</td>
+            <td>{{ $sale->createdBy?->name ?? '—' }}</td>
+        </tr>@empty<tr><td colspan="8" class="muted">Não há vendas de botija com gás neste período.</td></tr>@endforelse</tbody>
+    </table></div>
+    @if($cautionSales->hasPages()){{ $cautionSales->links() }}@endif
+</section>
+
+<section class="panel">
     <h2>Vendas registadas · {{ $period['label'] }}</h2>
     <p class="muted">A lista abaixo mostra as vendas na data original. Os reembolsos aparecem separadamente pela data em que foram realizados.</p>
     <div class="tablewrap"><table>

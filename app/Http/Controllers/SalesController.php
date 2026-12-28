@@ -70,6 +70,7 @@ class SalesController extends Controller
         $period = $this->historyPeriod($request);
         $point = $this->historyLocation($request);
         $query = $this->historyQuery($period, $point?->id);
+        $cautionQuery = $this->cautionSalesQuery($period, $point?->id);
 
         return view('sales.history', [
             'orders' => (clone $query)->with(['items.product', 'customer', 'location', 'createdBy'])
@@ -81,6 +82,9 @@ class SalesController extends Controller
             'expenseSummary' => $this->historyExpenseSummary($period),
             'pointDaily' => $this->historyPointDaily($period['date'], $point?->id),
             'stockByProduct' => $this->historyStockByProduct($period['date']),
+            'cautionSales' => (clone $cautionQuery)->with(['product', 'order.customer', 'order.location', 'createdBy'])
+                ->orderByDesc('sold_at')->orderByDesc('id')->paginate(50, ['*'], 'caution_page')->withQueryString(),
+            'cautionSummary' => $this->cautionSalesSummary($cautionQuery),
             'previousSummary' => $this->historyPreviousSummary($period, $point?->id),
             'points' => Location::whereIn('kind', ['physical', 'warehouse'])->where('is_sales_point', true)->orderBy('name')->get(),
             'selectedPoint' => $point,
@@ -149,6 +153,33 @@ class SalesController extends Controller
         }
 
         return $query;
+    }
+
+    private function cautionSalesQuery(array $period, ?int $locationId): Builder
+    {
+        return ProductSale::query()->where('channel', 'unit')->whereNull('empty_product_id')
+            ->whereNull('cancelled_at')
+            ->whereHas('order', fn ($orders) => $orders->whereNull('cancelled_at'))
+            ->when($locationId !== null, fn ($query) => $query->where('location_id', $locationId))
+            ->when($period['start'], fn ($query) => $query
+                ->where('sold_at', '>=', $period['start']->format('Y-m-d H:i:s'))
+                ->where('sold_at', '<', $period['end']->format('Y-m-d H:i:s')));
+    }
+
+    private function cautionSalesSummary(Builder $query): array
+    {
+        $summary = ['sales' => 0, 'quantity' => 0, 'refunded' => 0, 'amount_cents' => 0];
+        (clone $query)->chunkById(500, function ($sales) use (&$summary) {
+            foreach ($sales as $sale) {
+                $summary['sales']++;
+                $summary['quantity'] += $sale->quantity;
+                $summary['refunded'] += $sale->refunded_quantity;
+                $summary['amount_cents'] += ($sale->quantity - $sale->refunded_quantity)
+                    * (int) round((float) $sale->unit_price * 100);
+            }
+        });
+
+        return $summary;
     }
 
     private function historyStockByProduct(string $date)

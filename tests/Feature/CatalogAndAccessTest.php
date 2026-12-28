@@ -154,7 +154,8 @@ class CatalogAndAccessTest extends TestCase
         $this->get('/products')->assertOk()->assertSee('href="'.route('products.create').'"', false)
             ->assertDontSee('name="brand"', false);
         $this->get('/products/create')->assertOk()->assertSee('name="brand"', false)
-            ->assertSee('name="empty_quantity"', false);
+            ->assertSee('name="empty_quantity"', false)
+            ->assertSee('name="allow_model_exchange" value="1"', false);
         $this->get('/locations')->assertOk()->assertSee('Adicionar local de venda');
         $this->get('/access/users')->assertOk()->assertSee('Adicionar utilizador');
         $this->get('/access/groups')->assertOk()->assertSee('Adicionar grupo');
@@ -168,11 +169,18 @@ class CatalogAndAccessTest extends TestCase
     public function test_product_and_sales_location_registration(): void
     {
         $this->actingAs($this->owner());
-        $this->post('/products', ['brand' => 'Petro Gas', 'weight_kg' => 9, 'description' => 'Botija doméstica de 9 kg', 'quantity' => 50, 'purchase_price' => 680, 'reseller_price' => 750, 'unit_price' => 790])->assertSessionHas('success');
+        $this->post('/products', ['brand' => 'Petro Gas', 'weight_kg' => 9, 'description' => 'Botija doméstica de 9 kg', 'quantity' => 50, 'purchase_price' => 680, 'reseller_price' => 750, 'unit_price' => 790, 'allow_model_exchange' => 1])->assertSessionHas('success');
         $this->assertSame(1, Product::count());
         $this->assertSame(50, Product::firstOrFail()->quantity);
         $this->assertSame('Botija doméstica de 9 kg', Product::firstOrFail()->description);
+        $this->assertTrue(Product::firstOrFail()->allow_model_exchange);
         $this->get('/products/'.Product::firstOrFail()->id.'/edit')->assertOk()->assertSee('Botija doméstica de 9 kg');
+        $this->patch('/products/'.Product::firstOrFail()->id, [
+            'brand' => 'Petro Gas', 'weight_kg' => 9, 'description' => 'Botija doméstica de 9 kg',
+            'purchase_price' => 680, 'reseller_price' => 750, 'unit_price' => 790,
+            'allow_model_exchange' => 0,
+        ])->assertSessionHas('success');
+        $this->assertFalse(Product::firstOrFail()->allow_model_exchange);
         $this->assertDatabaseHas('product_stock_entries', ['product_id' => Product::firstOrFail()->id, 'quantity_added' => 50, 'quantity_before' => 0, 'quantity_after' => 50, 'source' => 'initial']);
         $this->post('/products', ['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 50, 'purchase_price' => 680, 'reseller_price' => 750, 'unit_price' => 790])->assertSessionHasErrors('brand');
         $this->get('/locations')->assertOk()->assertSee('Nome do local físico')

@@ -192,6 +192,9 @@ class DailyStandClosureController extends Controller
                     }
                     $soldProduct = Product::whereKey($soldId)->firstOrFail();
                     $returnedProduct = Product::whereKey($returnedId)->firstOrFail();
+                    if (! $soldProduct->allow_model_exchange) {
+                        throw ValidationException::withMessages(["exchanges.{$index}.sold_product_id" => 'Este produto não permite troca por outro modelo no fecho diário.']);
+                    }
                     if ((float) $soldProduct->weight_kg !== (float) $returnedProduct->weight_kg) {
                         throw ValidationException::withMessages(["exchanges.{$index}.returned_product_id" => 'A botija vazia recebida deve ter os mesmos kg da botija vendida.']);
                     }

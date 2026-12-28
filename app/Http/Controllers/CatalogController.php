@@ -206,6 +206,7 @@ class CatalogController extends Controller
             'reseller_price' => ['nullable', 'numeric', 'min:0'],
             'unit_price' => ['nullable', 'numeric', 'min:0'],
             'unit_no_exchange_price' => ['nullable', 'numeric', 'min:0'],
+            'allow_model_exchange' => ['sometimes', 'boolean'],
             'empty_unit_price' => ['prohibited'],
         ]);
         $fullQuantity = (int) ($data['full_quantity'] ?? $data['quantity'] ?? 0);
@@ -223,6 +224,7 @@ class CatalogController extends Controller
                 'reseller_price' => $data['reseller_price'] ?? 0,
                 'unit_price' => $data['unit_price'] ?? 0,
                 'unit_no_exchange_price' => $data['unit_no_exchange_price'] ?? 0,
+                'allow_model_exchange' => (bool) ($data['allow_model_exchange'] ?? false),
             ]);
             if ($fullQuantity > 0) $this->recordStockEntry($product, $fullQuantity, 'full', 'initial', 'Estoque inicial', $request->user()->id);
             if ($emptyQuantity > 0) $this->recordStockEntry($product, $emptyQuantity, 'empty', 'initial', 'Estoque inicial vazio', $request->user()->id);
@@ -247,6 +249,7 @@ class CatalogController extends Controller
             'reseller_price' => ['nullable', 'numeric', 'min:0'],
             'unit_price' => ['nullable', 'numeric', 'min:0'],
             'unit_no_exchange_price' => ['nullable', 'numeric', 'min:0'],
+            'allow_model_exchange' => ['sometimes', 'boolean'],
         ]);
         DB::transaction(function () use ($product, $data) {
             $product = Product::withTrashed()->whereKey($product->id)->lockForUpdate()->firstOrFail();
@@ -259,6 +262,7 @@ class CatalogController extends Controller
                 'reseller_price' => $data['reseller_price'] ?? 0,
                 'unit_price' => $data['unit_price'] ?? 0,
                 'unit_no_exchange_price' => $data['unit_no_exchange_price'] ?? $product->unit_no_exchange_price,
+                'allow_model_exchange' => (bool) ($data['allow_model_exchange'] ?? $product->allow_model_exchange),
             ]);
         });
         return redirect()->route('products.index')->with('success', 'Produto atualizado.');

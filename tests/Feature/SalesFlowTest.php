@@ -62,6 +62,34 @@ class SalesFlowTest extends TestCase
         ]);
     }
 
+    public function test_history_lists_only_unit_sales_of_full_cylinders_without_empty_exchange(): void
+    {
+        $this->actingAs($this->owner());
+        $product = Product::create(['brand' => 'Petro Gas', 'weight_kg' => 9, 'quantity' => 12,
+            'purchase_price' => 100, 'reseller_price' => 140, 'unit_price' => 160,
+            'unit_no_exchange_price' => 300]);
+        $stand = Location::create(['name' => 'Banca Centro', 'kind' => 'physical', 'is_sales_point' => true]);
+        $this->post('/allocations', ['product_id' => $product->id, 'location_id' => $stand->id,
+            'quantity' => 5])->assertSessionHas('success');
+        $this->post('/sales/unit', ['location_id' => $stand->id, 'items' => [
+            ['product_id' => $product->id, 'quantity' => 2, 'sale_mode' => 'no_exchange'],
+        ]])->assertSessionHas('success');
+        $this->post('/sales/unit', ['location_id' => $stand->id, 'items' => [
+            ['product_id' => $product->id, 'quantity' => 1, 'sale_mode' => 'exchange'],
+        ]])->assertSessionHas('success');
+        $this->post('/sales/wholesale', ['product_id' => $product->id, 'quantity' => 1,
+            'truck_plate' => 'ABC-123-MP', 'driver_name' => 'João'])->assertSessionHas('success');
+
+        $this->get('/sales/history?period=day&date='.today()->toDateString())->assertOk()
+            ->assertSee('Vendas de botija com gás · caução')
+            ->assertViewHas('cautionSales', fn ($sales) => $sales->total() === 1
+                && $sales->first()->channel === 'unit' && $sales->first()->quantity === 2)
+            ->assertViewHas('cautionSummary', fn ($summary) => $summary['sales'] === 1
+                && $summary['quantity'] === 2 && $summary['amount_cents'] === 60000);
+        $this->get('/sales/history?period=day&date='.today()->subDay()->toDateString())->assertOk()
+            ->assertViewHas('cautionSales', fn ($sales) => $sales->isEmpty());
+    }
+
     public function test_sale_date_cannot_be_future_or_precede_later_stand_movements(): void
     {
         $this->actingAs($this->owner());
