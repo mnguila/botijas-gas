@@ -424,18 +424,18 @@ class SalesFlowTest extends TestCase
         $this->assertDatabaseHas('product_sales', ['product_id' => $product->id, 'channel' => 'unit', 'location_id' => $stand->id, 'quantity' => 3, 'unit_price' => 160, 'unit_cost' => 100]);
 
         $this->get('/sales/history?period=day&date='.today()->toDateString())->assertOk()
-            ->assertSee('Saldos antes e depois das vendas')
-            ->assertSee('Cheias antes')->assertSee('Vazias depois')
-            ->assertViewHas('stockMovements', function ($rows) {
-                $sales = $rows->items();
-                return count($sales) === 2
-                    && $sales[0]->full_before === 20 && $sales[0]->full_after === 15
-                    && $sales[0]->empty_before === 0 && $sales[0]->empty_after === 5
-                    && $sales[1]->full_before === 15 && $sales[1]->full_after === 12
-                    && $sales[1]->empty_before === 5 && $sales[1]->empty_after === 8;
+            ->assertSee('Estoque por tipo de botija')
+            ->assertSee('Total antes')->assertSee('Total depois')
+            ->assertViewHas('stockByProduct', function ($rows) {
+                $row = $rows->first();
+                return $rows->count() === 1 && $row['quantity'] === 8
+                    && $row['full_before'] === 20 && $row['full_after'] === 12
+                    && $row['empty_before'] === 0 && $row['empty_after'] === 8;
             });
         $this->get('/sales/history?period=day&date='.today()->subDay()->toDateString())->assertOk()
-            ->assertViewHas('stockMovements', fn ($rows) => $rows->isEmpty());
+            ->assertViewHas('stockByProduct', fn ($rows) => $rows->isEmpty());
+        $this->get('/sales/history?period=day&date='.today()->toDateString().'&location_id='.$stand->id)
+            ->assertOk()->assertViewHas('stockByProduct', fn ($rows) => $rows->count() === 1 && $rows->first()['quantity'] === 8);
 
         $metrics = app(SalesMetrics::class)->build();
         $this->assertSame(70000, $metrics['wholesale']['revenue_cents']);

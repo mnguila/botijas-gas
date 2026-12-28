@@ -80,11 +80,7 @@ class SalesController extends Controller
                 ->orderByDesc('created_at')->orderByDesc('id')->paginate(30, ['*'], 'refund_page')->withQueryString(),
             'expenseSummary' => $this->historyExpenseSummary($period),
             'pointDaily' => $this->historyPointDaily($period['date'], $point?->id),
-            'stockMovements' => ProductSale::with(['product', 'emptyProduct', 'order.location'])
-                ->whereDate('sold_at', $period['date'])->whereNull('cancelled_at')
-                ->whereHas('order', fn ($orders) => $orders->whereNull('cancelled_at'))
-                ->when($point, fn ($query) => $query->where('channel', 'unit')->where('location_id', $point->id))
-                ->orderBy('sold_at')->orderBy('id')->paginate(50, ['*'], 'stock_page')->withQueryString(),
+            'stockByProduct' => $this->historyStockByProduct($period['date']),
             'previousSummary' => $this->historyPreviousSummary($period, $point?->id),
             'points' => Location::whereIn('kind', ['physical', 'warehouse'])->where('is_sales_point', true)->orderBy('name')->get(),
             'selectedPoint' => $point,
@@ -153,6 +149,32 @@ class SalesController extends Controller
         }
 
         return $query;
+    }
+
+    private function historyStockByProduct(string $date)
+    {
+        $rows = [];
+        ProductSale::with('product')->whereDate('sold_at', $date)->whereNull('cancelled_at')
+            ->whereHas('order', fn ($orders) => $orders->whereNull('cancelled_at'))
+            ->chunkById(500, function ($sales) use (&$rows) {
+                foreach ($sales as $sale) {
+                    if (! isset($rows[$sale->product_id])) {
+                        $rows[$sale->product_id] = [
+                            'label' => $sale->product?->label ?? 'Produto removido',
+                            'quantity' => 0,
+                            'full_before' => $sale->full_before,
+                            'empty_before' => $sale->empty_before,
+                            'full_after' => null,
+                            'empty_after' => null,
+                        ];
+                    }
+                    $rows[$sale->product_id]['quantity'] += $sale->quantity;
+                    $rows[$sale->product_id]['full_after'] = $sale->full_after;
+                    $rows[$sale->product_id]['empty_after'] = $sale->empty_after;
+                }
+            });
+
+        return collect($rows)->sortBy('label')->values();
     }
 
     private function historyPreviousSummary(array $period, ?int $locationId): ?array
